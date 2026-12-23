@@ -1,18 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
 import { OpenCodeUpstream } from "@src/proxy/opencode-sidecar-upstream.js";
 import { OpenCodeAdapter } from "@src/opencode/adapter.js";
 import { RustRouterAdapter } from "@src/opencode/rust-adapter.js";
+import { resolveWireProtocol } from "@src/opencode/adapter.js";
 import { setActiveRustRouter } from "@src/opencode/rust-router.js";
 import { OpenCodeCatalog } from "@src/opencode/catalog.js";
 import { OpenCodeConfigSchema } from "@src/opencode/config.js";
 import { ProtocolMatrix } from "@src/opencode/protocol-matrix.js";
 import {
+  RUST_SUPPORTED_WIRES,
   createOpenCodeUpstream,
   isOpenCodeServing,
   resolveEntryForTier,
   resolveTimeoutSeconds,
   resolveUpstreamForRequest,
+  rustProtocolForWire,
 } from "@src/opencode/dispatch.js";
 
 const seedPath = resolve("config", "opencode-models.seed.json");
@@ -31,6 +34,50 @@ describe("opencode dispatch", () => {
       expect(upstream).toBeInstanceOf(RustRouterAdapter);
       expect(upstream.tag).toBe("opencode-rust");
     } finally {
+      setActiveRustRouter(null);
+    }
+  });
+
+  it("selects the Rust wire from the catalog instead of hardcoding responses", () => {
+    const config = OpenCodeConfigSchema.parse({ enabled: true, rust_routing: { enabled: true } });
+    setActiveRustRouter({ isReady: true, status: () => ({ state: "ready" }) } as never);
+    try {
+      const responseEntry = resolveEntryForTier(catalog, "go", "grok-4.7");
+      const chatEntry = resolveEntryForTier(catalog, "zen", "glm-5.3");
+      const messagesEntry = resolveEntryForTier(catalog, "go", "minimax-m3");
+      const cases = [
+        [responseEntry, "responses", "/responses"],
+        [chatEntry, "chat-completions", "/chat/completions"],
+        [messagesEntry, "messages", "/messages"],
+      ] as const;
+      for (const [entry, expectedWire, path] of cases) {
+        expect(resolveWireProtocol(entry)).toBe(expectedWire);
+        const upstream = createOpenCodeUpstream({ config, modelId: entry!.id, tier: entry!.upstream === "go" ? "go" : "zen", apiKey: "k", catalog, matrix: new ProtocolMatrix() });
+        expect(upstream).toBeInstanceOf(RustRouterAdapter);
+        const rust = upstream as RustRouterAdapter;
+        expect(rust.protocol).toBe(expectedWire);
+        expect(rust.requestUrl.endsWith(path)).toBe(true);
+        expect(rust.hasTransform).toBe(expectedWire !== "responses");
+      }
+      expect(RUST_SUPPORTED_WIRES).toEqual(["responses", "chat-completions", "messages"]);
+      expect(rustProtocolForWire("google")).toBeUndefined();
+    } finally {
+      setActiveRustRouter(null);
+    }
+  });
+
+  it("degrades to the TypeScript adapter for wires Rust cannot execute", () => {
+    const config = OpenCodeConfigSchema.parse({ enabled: true, rust_routing: { enabled: true } });
+    setActiveRustRouter({ isReady: true, status: () => ({ state: "ready" }) } as never);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const modelId of ["gemini-3.5-flash", "gpt-image-2.5-sunburst", "text-embedding-3-small"]) {
+        const upstream = createOpenCodeUpstream({ config, modelId, apiKey: "k", catalog, matrix: new ProtocolMatrix() });
+        expect(upstream).toBeInstanceOf(OpenCodeAdapter);
+      }
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("rust_unsupported_wire"));
+    } finally {
+      warn.mockRestore();
       setActiveRustRouter(null);
     }
   });

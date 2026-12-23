@@ -88,20 +88,23 @@ describe("provider descriptors", () => {
 describe("provider surface capabilities", () => {
   it("declares the implemented OpenCode inbound surfaces and rejects the rest", () => {
     const zen = createDefaultProviderRegistry().get("opencode-zen");
-    for (const surface of ["responses", "chat", "messages"] as const) {
-      expect(providerSupportsSurface(zen, surface)).toBe(true);
-      expect(isUnsupportedProviderSurface(zen, surface)).toBe(false);
-    }
     for (const surface of [
+      "responses",
       "responses.review",
-      "responses.compact",
-      "responses.alpha_search",
+      "chat",
+      "messages",
       "messages.count_tokens",
       "google",
+      "google.generate",
+      "google.count_tokens",
       "images",
       "embeddings",
       "websocket",
     ] as const) {
+      expect(providerSupportsSurface(zen, surface)).toBe(true);
+      expect(isUnsupportedProviderSurface(zen, surface)).toBe(false);
+    }
+    for (const surface of ["responses.compact", "responses.alpha_search"] as const) {
       expect(isUnsupportedProviderSurface(zen, surface)).toBe(true);
     }
   });

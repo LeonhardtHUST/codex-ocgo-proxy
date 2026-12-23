@@ -10,6 +10,12 @@ import { createChatRoutes } from "@src/routes/chat.js";
 import { createMessagesRoutes } from "@src/routes/messages.js";
 import type { OpenCodeBridge } from "@src/routes/opencode-bridge.js";
 import { logStore } from "@src/logs/store.js";
+import {
+  OpenCodeUsageLedger,
+  createMemoryOpenCodeUsagePersistence,
+  resetOpenCodeUsageLedger,
+  setOpenCodeUsageLedger,
+} from "@src/opencode/usage-store.js";
 
 vi.mock("@src/config.js", () => ({
   getConfig: () => ({
@@ -41,6 +47,7 @@ describe("OpenCode chat and messages bridge", () => {
   let app: ReturnType<typeof createChatRoutes>;
 
   beforeEach(async () => {
+    setOpenCodeUsageLedger(new OpenCodeUsageLedger(createMemoryOpenCodeUsagePersistence()));
     credentials = [{ id: "first", name: "First", apiKey: firstKey, enabled: true, models: ["kimi-k2.5"] }];
     failures = {};
     received = [];
@@ -85,6 +92,7 @@ describe("OpenCode chat and messages bridge", () => {
   });
 
   afterEach(async () => {
+    resetOpenCodeUsageLedger();
     await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
   });
 

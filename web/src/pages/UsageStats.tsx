@@ -173,13 +173,77 @@ export function UsageStats({ embedded }: { embedded?: boolean } = {}) {
   const [granularity, setGranularity] = useState<Granularity>("hourly");
   const [hours, setHours] = useState<UsageHistoryRange>(24);
   const { dataPoints, loading: historyLoading } = useUsageHistory(granularity, hours);
+  const [provider, setProvider] = useState<"codex" | "opencode">("codex");
+  const opencode = summary?.by_provider?.opencode;
 
   const contentProps = { t, summary, summaryLoading, granularity, setGranularity, hours, setHours, dataPoints, historyLoading };
+  const providerSwitcher = (
+    <div class="flex flex-wrap items-center gap-2 mb-4">
+      <span class="text-xs font-medium text-slate-500 dark:text-text-dim">Provider</span>
+      {([
+        ["codex", t("providerCodex")],
+        ["opencode", t("providerOpenCode")],
+      ] as const).map(([value, label]) => (
+        <button
+          key={value}
+          type="button"
+          onClick={() => setProvider(value)}
+          aria-pressed={provider === value}
+          class={`px-3 py-1 text-xs font-medium rounded-full border transition-colors ${
+            provider === value
+              ? "bg-primary-action text-white border-primary-action"
+              : "bg-white dark:bg-card-dark border-gray-200 dark:border-border-dark text-slate-600 dark:text-text-dim hover:border-primary/50"
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+      <span class="text-[11px] text-slate-400 dark:text-text-dim">
+        {provider === "opencode" ? t("opencodeUsageHint") : t("codexUsageHint")}
+      </span>
+    </div>
+  );
+  const opencodeUsage = provider === "opencode" ? (
+    <div class="space-y-3 mb-6">
+      {!opencode && <p class="text-sm text-slate-500 dark:text-text-dim">{t("opencodeUsageUnavailable")}</p>}
+      {opencode && <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+        <SummaryCard
+          label={t("opencodeClientRequests")}
+          value={`${formatNumber(opencode.clientRequests.succeeded)} / ${formatNumber(opencode.clientRequests.total)}`}
+          hint={t("opencodeClientRequestsHint")
+            .replace("{failed}", formatNumber(opencode.clientRequests.failed))
+            .replace("{cancelled}", formatNumber(opencode.clientRequests.cancelled))}
+        />
+        <SummaryCard
+          label={t("opencodeUpstreamAttempts")}
+          value={formatNumber(opencode.upstreamAttempts.total)}
+          hint={t("opencodeUpstreamAttemptsHint")}
+        />
+        <SummaryCard
+          label={t("totalInputTokens")}
+          value={opencode.tokens.inputTokens.total === null ? "—" : formatNumber(opencode.tokens.inputTokens.total)}
+          hint={`${opencode.tokens.inputTokens.unknown} unknown`}
+        />
+        <SummaryCard
+          label={t("totalOutputTokens")}
+          value={opencode.tokens.outputTokens.total === null ? "—" : formatNumber(opencode.tokens.outputTokens.total)}
+          hint={`${opencode.tokens.outputTokens.unknown} unknown`}
+        />
+        <SummaryCard
+          label={t("cacheHitRate")}
+          value={opencode.tokens.cachedTokens.total === null ? "—" : formatNumber(opencode.tokens.cachedTokens.total)}
+          hint={t("opencodeUsagePersisted")}
+        />
+      </div>}
+    </div>
+  ) : null;
 
   if (embedded) {
     return (
       <div class="flex flex-col gap-4">
-        <UsageContent {...contentProps} />
+        {providerSwitcher}
+        {opencodeUsage}
+        {provider === "codex" && <UsageContent {...contentProps} />}
       </div>
     );
   }
@@ -201,7 +265,9 @@ export function UsageStats({ embedded }: { embedded?: boolean } = {}) {
       </header>
 
       <main class="flex-grow px-4 md:px-8 py-6 max-w-[1100px] mx-auto w-full">
-        <UsageContent {...contentProps} />
+        {providerSwitcher}
+        {opencodeUsage}
+        {provider === "codex" && <UsageContent {...contentProps} />}
       </main>
     </div>
   );

@@ -30,10 +30,29 @@ export type ProviderSurface =
   | "chat"
   | "messages"
   | "messages.count_tokens"
+  /** Legacy aggregate for the Gemini generate surface; kept for API compatibility. */
   | "google"
+  | "google.generate"
+  | "google.count_tokens"
   | "images"
   | "embeddings"
   | "websocket";
+
+/** Every surface the router can reason about, in stable display order. */
+export const PROVIDER_SURFACES: readonly ProviderSurface[] = [
+  "responses",
+  "responses.review",
+  "responses.compact",
+  "responses.alpha_search",
+  "chat",
+  "messages",
+  "messages.count_tokens",
+  "google.generate",
+  "google.count_tokens",
+  "images",
+  "embeddings",
+  "websocket",
+];
 
 export interface ProviderCapabilities {
   tools: boolean;
@@ -100,9 +119,20 @@ const OPENCODE_CAPABILITIES: ProviderCapabilities = {
   reasoning: true,
   streaming: true,
   promptCacheKey: true,
-  // Responses generation + chat/messages bridges are implemented; review/compact,
-  // auxiliary JSON, images, embeddings, countTokens, Gemini and WebSocket are not.
-  surfaces: ["responses", "chat", "messages"],
+  // Implemented inbound surfaces. `responses.compact` and `responses.alpha_search`
+  // remain explicitly unsupported: the catalog exposes no upstream contract for them.
+  surfaces: [
+    "responses",
+    "responses.review",
+    "chat",
+    "messages",
+    "messages.count_tokens",
+    "google.generate",
+    "google.count_tokens",
+    "images",
+    "embeddings",
+    "websocket",
+  ],
 };
 
 const OPENCODE_ENDPOINTS: Partial<Record<ProviderWire, string>> = {
@@ -222,10 +252,25 @@ export function isOpenCodeProviderRoute(
   );
 }
 
+/** Expand the legacy aggregate surface into the concrete surfaces it covers. */
+export function concreteSurfaces(surface: ProviderSurface): readonly ProviderSurface[] {
+  if (surface === "google") return ["google.generate", "google.count_tokens"];
+  return [surface];
+}
+
 /** Whether a provider descriptor advertises an inbound surface. */
 export function providerSupportsSurface(provider: ProviderDescriptor | undefined, surface: ProviderSurface): boolean {
   if (!provider) return false;
-  if (provider.capabilities.surfaces) return provider.capabilities.surfaces.includes(surface);
+  if (provider.capabilities.surfaces) {
+    const declared = provider.capabilities.surfaces;
+    if (surface === "google") {
+      return declared.includes("google.generate") || declared.includes("google.count_tokens");
+    }
+    if (surface === "google.generate" || surface === "google.count_tokens") {
+      return declared.includes(surface) || declared.includes("google");
+    }
+    return declared.includes(surface);
+  }
   switch (surface) {
     case "responses":
     case "responses.review":
@@ -238,9 +283,13 @@ export function providerSupportsSurface(provider: ProviderDescriptor | undefined
     case "messages.count_tokens":
       return Boolean(provider.endpoints.messages);
     case "google":
+    case "google.generate":
+    case "google.count_tokens":
       return Boolean(provider.endpoints.google);
     case "images":
       return provider.capabilities.images;
+    case "embeddings":
+      return false;
     default:
       return false;
   }

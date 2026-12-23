@@ -17,6 +17,7 @@ import { z } from "zod";
 import { safeEqual } from "../../auth/safe-equal.js";
 import { validateSession } from "../../auth/dashboard-session.js";
 import { parseSessionCookie } from "../../utils/parse-cookie.js";
+import { getOpenCodeUsageLedger } from "../../opencode/usage-store.js";
 
 const path = "/admin/opencode/keys";
 const createSchema = OpenCodeCredentialInputSchema.extend({ enabled: OpenCodeCredentialInputSchema.shape.enabled.default(true) });
@@ -59,6 +60,28 @@ export function createOpenCodeAdminRoutes({ store, pool, config, opencode, getMa
 
   app.get(path, (c) => {
     try { return c.json({ enabled: true, ...pool.snapshot() }); } catch { return storeError(c); }
+  });
+
+  app.get("/admin/opencode/usage", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    const provided = /^Bearer ([^\s]+)$/i.exec(c.req.header("Authorization") ?? "")?.[1];
+    const master = getMasterKey();
+    if (!(provided && master && safeEqual(provided, master))) {
+      const session = parseSessionCookie(c.req.header("cookie"));
+      if (!session || !validateSession(session)) return reject(c);
+    }
+    return next();
+  }, (c) => {
+    const ledger = getOpenCodeUsageLedger();
+    const records = ledger.list();
+    const summary = ledger.summary();
+    return c.json({
+      ...summary,
+      history: ledger.history(24, "hourly"),
+      // Recent records are already sanitized (no keys, hashed credential refs).
+      recent: records.slice(-100).reverse(),
+      credentials: pool.snapshot().credentials.map((entry) => ({ id: entry.id, name: entry.name, enabled: entry.enabled })),
+    });
   });
 
   app.post(path, limit, async (c) => {

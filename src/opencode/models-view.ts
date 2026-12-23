@@ -15,6 +15,7 @@
 
 import type { OpenCodeModelEntry, OpenCodeUpstreamId } from "./model.js";
 import { isChatSelectable, isFreeModel } from "./model.js";
+import type { ProviderSurface } from "./providers.js";
 
 export const OPENCODE_NAMESPACE_PREFIX = "opencode:";
 
@@ -36,6 +37,24 @@ export interface ModelView {
   [key: string]: unknown;
 }
 
+/**
+ * Model-level availability. Provider descriptors declare which surfaces are
+ * implemented at all; this narrows them to what one catalog entry can carry.
+ */
+export function modelSurfaces(entry: Pick<OpenCodeModelEntry, "protocols" | "outputModalities" | "inputModalities">): ProviderSurface[] {
+  const out: ProviderSurface[] = [];
+  const protocols = entry.protocols;
+  if (protocols.includes("responses")) {
+    out.push("responses", "responses.review", "websocket");
+  }
+  if (protocols.includes("chat-completions")) out.push("chat");
+  if (protocols.includes("messages")) out.push("messages", "messages.count_tokens");
+  if (protocols.includes("google")) out.push("google.generate", "google.count_tokens");
+  if (protocols.includes("images") || entry.outputModalities.includes("image")) out.push("images");
+  if (protocols.includes("embeddings")) out.push("embeddings");
+  return out;
+}
+
 /** Build the OpenAI-envelope row for one catalog entry, including alias fields. */
 export function toModelView(entry: OpenCodeModelEntry, aliases: string[] = []): ModelView {
   const providerId = providerIdForUpstream(entry.upstream);
@@ -55,7 +74,9 @@ export function toModelView(entry: OpenCodeModelEntry, aliases: string[] = []): 
       tools: entry.toolCalling,
       reasoning: Boolean(entry.reasoningEfforts && entry.reasoningEfforts.length > 0),
       ...(entry.structuredOutput !== undefined ? { structured_output: entry.structuredOutput } : {}),
+      surfaces: modelSurfaces(entry),
     },
+    surfaces: modelSurfaces(entry),
   };
 
   if (entry.contextWindow !== undefined) {

@@ -1,5 +1,20 @@
 ## [Unreleased]
 
+- **OpenCode 功能对等补齐（P0–P5）**：能力矩阵收敛到 `ProviderDescriptor.capabilities.surfaces` 并在
+  `/admin/opencode/status`、`/v1/opencode/catalog` 与 `/v1/models` 标注 provider/模型级能力与测试证据；
+  `handleOpenCodeWithFormat` 统一 chat/messages/Gemini 的租约、换 Key、错误归一化与指标，`handleOpenCodeJson`
+  统一 Images/Embeddings；补齐本地 `count_tokens`、Responses WebSocket、Gemini `generateContent`/`streamGenerateContent`、
+  OpenCode `review`（剥离内部 metadata）、Images generations/edits 与 Embeddings 的 mock 合同；`compact` 与
+  `alpha/search` 继续显式 `provider_unsupported_surface`。
+- **本地用量账本与 Dashboard**：新增持久化 `data/opencode-usage.jsonl`（客户端请求与上游尝试分开计数、token 缺失记 unknown、
+  credentialId 脱敏、行宽与文件轮转），所有 OpenCode 入口统一记录；`/admin/opencode/usage` 与
+  `/admin/usage-stats/summary` 的 `by_provider`、`history?provider=opencode|all` 提供 provider 维度统计且保持旧字段兼容；
+  OpenCode 页面展示持久化用量、能力矩阵，Usage Stats 增加 Codex/OpenCode 分段。
+- **Rust 路由协议选择修复**：`dispatch.ts` 不再硬编码 `responses`，按目录 `resolveWireProtocol` 分发
+  responses/chat-completions/messages 并为 chat/messages 提供 Node 侧 transform；google/images/embeddings 显式回落
+  TS adapter（`rust_unsupported_wire`）；Rust 同请求重试默认 1 次并支持 `x-ocx-max-attempts` / `x-ocx-retry-budget-ms`
+  与 `OCX_MAX_ATTEMPTS` / `OCX_RETRY_BUDGET_MS`，避免与 Node 换 Key 重试叠加。
+
 - **OpenCode Responses 对齐**：`POST /v1/responses` 现在转发 `max_output_tokens` / `temperature` / `top_p`（含 legacy sidecar 路径），
   reasoning effort 在 TS 与 Rust 路径统一归一化；响应路径补齐脱敏 ingress/egress 日志、指标与结构化错误分类，
   chat/messages bridge 与 Responses 共用同一套 `ocgo_*` 兼容错误语义、租约释放与未提交前换 Key 逻辑；

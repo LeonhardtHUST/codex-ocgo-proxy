@@ -35,6 +35,8 @@ export interface RouteLike {
   resolvedModel: string;
   modelId?: string;
   tier?: string;
+  providerId?: string;
+  surface?: string;
 }
 
 /** Read the failure class out of an error response body, if it is routable. */
@@ -62,6 +64,8 @@ export function routeFromNode(node: FallbackNode, fallback: RouteLike): RouteLik
       resolvedModel: node.target,
       modelId: ref.modelId,
       ...(ref.tier ? { tier: ref.tier } : (fallback.tier ? { tier: fallback.tier } : {})),
+      ...(fallback.providerId ? { providerId: fallback.providerId } : {}),
+      ...(fallback.surface ? { surface: fallback.surface } : {}),
     };
   }
   // Provider-namespaced targets hop to another provider entirely; the attempt decides how.
@@ -167,6 +171,8 @@ export async function handleWithFallback(
     resolvedModel: route.resolvedModel,
     ...(route.modelId ? { modelId: route.modelId } : {}),
     ...(route.tier ? { tier: route.tier } : {}),
+    ...(route.providerId ? { providerId: route.providerId } : {}),
+    ...(route.surface ? { surface: route.surface } : {}),
   };
   const startRoute = routeFromNode(entry, initialRoute);
 

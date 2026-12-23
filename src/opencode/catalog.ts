@@ -61,6 +61,17 @@ const bool = (value: unknown): boolean | undefined =>
 const stringArray = (value: unknown): string[] | undefined =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : undefined;
 
+const OPENCODE_WIRES: readonly OpenCodeWire[] = [
+  "responses", "chat-completions", "messages", "google", "systemone", "images", "embeddings", "live",
+];
+
+/** Resolve a seed `protocol` field that may be a wire name or a models.dev API key. */
+function seedProtocolWire(value: string | undefined): OpenCodeWire | undefined {
+  if (!value) return undefined;
+  if ((OPENCODE_WIRES as readonly string[]).includes(value)) return value as OpenCodeWire;
+  return API_KEY_TO_WIRE[value];
+}
+
 /** Extract protocol list from the `api` map; native protocol first when declared. */
 function parseProtocols(api: unknown): OpenCodeWire[] {
   const record = enc(api);
@@ -170,10 +181,7 @@ export function normalizeSeedRow(raw: Record<string, unknown>): OpenCodeModelEnt
   const id = str(raw.id);
   const upstream = str(raw.upstream);
   if (!id || (upstream !== "go" && upstream !== "zen")) return undefined;
-  const protocol = str(raw.protocol) as OpenCodeWire | undefined;
-  const wire: OpenCodeWire = protocol && protocol in API_KEY_TO_WIRE
-    ? protocol
-    : "chat-completions";
+  const wire: OpenCodeWire = seedProtocolWire(str(raw.protocol)) ?? "chat-completions";
   const efforts = stringArray(raw.reasoningEfforts);
   const entry: OpenCodeModelEntry = {
     id,

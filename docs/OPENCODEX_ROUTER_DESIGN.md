@@ -154,6 +154,26 @@ go{monthly_usage, zdr, training, limited_regions}
 
 新增 `GET /v1/opencode/catalog` 返回完整矩阵（含 `native_protocol`、`api.*` 原始键），供高级客户端与 UI 使用。
 
+模型级与 provider 级能力矩阵（与路由拒绝表一致的唯一事实源）：
+
+| surface | OpenCode 状态 | 说明 / 证据 |
+|---|---|---|
+| `responses` / `chat` / `messages` | 支持 | mock 合同：`opencode-responses.test.ts` / `opencode-chat-messages.test.ts` |
+| `responses.review` | 支持 | 复用 Responses 生成并剥离内部 review metadata |
+| `responses.compact` | 显式拒绝 | 上游无 compact 合同；保持 `provider_unsupported_surface`，不伪装普通生成 |
+| `responses.alpha_search` | 显式拒绝 | Codex/Codex-fallback 特有能力，OpenCode 不落入 Codex |
+| `messages.count_tokens` / `google.count_tokens` | 支持 | 本地估算、零凭据读取、零上游请求 |
+| `google.generate` | 支持 | 目录协议驱动；google wire 走 `{base}/google/v1beta/models/{id}:streamGenerateContent` |
+| `images` | 支持（模型级 gate） | 仅目录 `images` wire 或 image 输出模态模型放行；generations/edits |
+| `embeddings` | 支持（模型级 gate） | 仅目录 `embeddings` wire 模型放行；透传 encoding_format/dimensions |
+| `websocket` | 支持 | 回派 `POST /v1/responses`；鉴权/ACL/取消/错误帧合同测试 |
+
+`/v1/opencode/catalog` 与 `/v1/models` 的每个模型带 `surfaces`（按目录协议/模态派生），
+`/admin/opencode/status` 的 `providers[]` 带 `surfaces`/`capabilities`/`endpoints` 与 `capability_matrix`（测试证据）。
+本地用量账本：`data/opencode-usage.jsonl`（客户端请求 1 条记录，重试/换 Key 记录在 `upstreamAttempts`，
+token 缺失为 unknown，credentialId 哈希，限制单条 4 KiB 与 2 MiB 轮转）；`/admin/opencode/usage` 与
+`/admin/usage-stats/*` 的 provider 维度统计均脱敏且官方配额保持 null/unknown。
+
 ### 4.3 与既有目录合并
 
 opencode 模型以 `codexModelInfo` 形态进入 catalog（`source: "opencode"`），替换当前 `/v1/models` 里的裸 `runtime` 条目。
@@ -270,10 +290,14 @@ sessionHeader = "ses_" + cacheIdentity[0:12](hex) + cacheIdentity[12:26](base32 
 | `POST /v1/chat/completions` | OpenAI Chat 入站 |
 | `POST /v1/messages` | Anthropic Messages 入站 |
 | `GET /v1/models` | 由 Node 下发目录快照（Rust 不自建目录） |
-| `GET /health` | 进程就绪 + 目录版本 |
+| `GET /health` | 进程就绪 + 目录版本 + `supported_wires` / `max_attempts` / `retry_budget_ms` |
 
 职责边界：**Rust 只做协议选择、转换、SSE、header 注入、错误分类、单请求内重试**；
 凭据选择、额度组、轮换、fallback 图遍历留在 Node（App）侧，Rust 只接受本次请求选定的一个 Bearer。
+Node 按目录 `resolveWireProtocol` 下发 `x-ocx-protocol`（responses/chat-completions/messages），
+google/images/embeddings 无 Rust 合同，显式回落 TS adapter 并标记 `rust_unsupported_wire`；
+同请求重试预算由 Node 通过 `x-ocx-max-attempts` / `x-ocx-retry-budget-ms`（或环境变量
+`OCX_MAX_ATTEMPTS` / `OCX_RETRY_BUDGET_MS`）控制，默认 1 次，避免与 Node 换 Key 重试叠加。
 
 ### 8.3 从参考实现继承与放弃
 

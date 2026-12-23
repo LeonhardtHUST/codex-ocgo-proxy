@@ -6,7 +6,9 @@
  */
 
 import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
-import { isUnsupportedProviderSurface } from "../opencode/providers.js";
+import { isOpenCodeProviderRoute, isUnsupportedProviderSurface } from "../opencode/providers.js";
+import { handleOpenCodeWithFormat, type OpenCodeBridge } from "./opencode-bridge.js";
+import { opencodeErrorResponse } from "./opencode-responses.js";
 import { Hono } from "hono";
 import type { StatusCode } from "hono/utils/http-status";
 import type { GeminiErrorResponse } from "../types/gemini.js";
@@ -166,6 +168,7 @@ export function createGeminiRoutes(
   upstreamRouter?: UpstreamRouter,
   clientKeyPool?: ClientKeyPool,
   fallbackUpstream?: FallbackUpstreamStore,
+  opencodeBridge?: OpenCodeBridge,
 ): Hono {
   const app = new Hono();
 
@@ -203,8 +206,10 @@ export function createGeminiRoutes(
     }
 
     const providerMatch = upstreamRouter?.resolveMatch(geminiModel);
-    if (providerMatch?.kind === "provider" && isUnsupportedProviderSurface(providerMatch.descriptor, "google")) {
-      return providerUnsupportedSurfaceResponse(c, providerMatch.providerId, "google");
+    const isCountTokens = action === "countTokens";
+    const googleSurface = isCountTokens ? "google.count_tokens" : "google.generate";
+    if (providerMatch?.kind === "provider" && isUnsupportedProviderSurface(providerMatch.descriptor, googleSurface)) {
+      return providerUnsupportedSurfaceResponse(c, providerMatch.providerId, googleSurface);
     }
 
     // countTokens is answered locally — it must never reach the upstream and
@@ -229,8 +234,12 @@ export function createGeminiRoutes(
       });
     }
 
-    const routeMatch = upstreamRouter?.resolveMatch(geminiModel);
-    const allowUnauthenticated = routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter";
+    const routeMatch = providerMatch;
+    const isOpenCodeRoute = routeMatch?.kind === "provider" && isOpenCodeProviderRoute(routeMatch);
+    if (isOpenCodeRoute && !opencodeBridge) {
+      return opencodeErrorResponse(c, 503, "ocgo_unavailable", "OpenCode provider is not configured for Gemini");
+    }
+    const allowUnauthenticated = routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter" || isOpenCodeRoute;
 
     // Auth check (a configured fallback upstream apikey is a valid last-resort).
     if (!allowUnauthenticated && !accountPool.isAuthenticated() && !fallbackUpstream?.isConfigured()) {
@@ -284,6 +293,22 @@ export function createGeminiRoutes(
       expectsImageGen: Array.isArray(codexRequest.tools)
         && codexRequest.tools.some((tool) => isRecord(tool) && tool.type === "image_generation"),
     };
+
+    if (isOpenCodeRoute && routeMatch?.kind === "provider" && opencodeBridge) {
+      return handleOpenCodeWithFormat({
+        c,
+        bridge: opencodeBridge,
+        route: routeMatch,
+        surface: "google.generate",
+        fmt: GEMINI_FORMAT,
+        buildCodexRequest: (resolvedModel) => ({ ...codexRequest, model: resolvedModel }),
+        buildProxyReq: (resolvedModel, builtRequest) => ({
+          ...proxyReq,
+          model: resolvedModel,
+          codexRequest: builtRequest,
+        }),
+      });
+    }
 
     if (routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter") {
       const directModel = routeMatch.resolvedModel ?? geminiModel;

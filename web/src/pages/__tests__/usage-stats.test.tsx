@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, within } from "@testing-library/preact";
+import { act } from "preact/test-utils";
 import type { UsageDataPoint, UsageSummary } from "../../../../shared/hooks/use-usage-stats";
 
 const mockUsageStats = vi.hoisted(() => ({
@@ -98,6 +99,16 @@ describe("UsageStats", () => {
         last30d: "Last 30d",
         last90d: "Last 90d",
         allHistory: "All",
+        providerCodex: "Codex",
+        providerOpenCode: "OpenCode",
+        codexUsageHint: "Codex account usage",
+        opencodeUsageHint: "OpenCode local ledger",
+        opencodeUsageUnavailable: "No OpenCode usage yet",
+        opencodeClientRequests: "OpenCode client requests",
+        opencodeClientRequestsHint: "{failed} failed · {cancelled} cancelled",
+        opencodeUpstreamAttempts: "OpenCode upstream attempts",
+        opencodeUpstreamAttemptsHint: "Retries stay inside one client request",
+        opencodeUsagePersisted: "Persisted local usage; official quota unknown",
       };
       return labels[key] ?? key;
     });
@@ -183,6 +194,50 @@ describe("UsageStats", () => {
     const hitRatePath = document.querySelectorAll("path")[4].getAttribute("d") ?? "";
     expect((hitRatePath.match(/M /g) ?? []).length).toBe(1);
     expect(hitRatePath).toContain("C");
+  });
+
+  it("switches to provider=opencode usage without changing the default Codex view", async () => {
+    mockUsageStats.useUsageSummary.mockReturnValue({
+      summary: {
+        ...summary,
+        by_provider: {
+          codex: {
+            total_input_tokens: 999_000,
+            total_output_tokens: 888_000,
+            total_cached_tokens: 777_000,
+            total_request_count: 222_000,
+            total_estimated_cost_usd: 111.11,
+          },
+          opencode: {
+            clientRequests: { total: 3, succeeded: 2, failed: 1, cancelled: 0, successRate: 2 / 3 },
+            upstreamAttempts: { total: 4, succeeded: 2, failed: 2, cancelled: 0 },
+            tokens: {
+              inputTokens: { total: 1200, reported: 2, unknown: 1 },
+              outputTokens: { total: 300, reported: 2, unknown: 1 },
+              cachedTokens: { total: 200, reported: 1, unknown: 2 },
+              reasoningTokens: { total: null, reported: 0, unknown: 3 },
+            },
+            officialQuota: null,
+            byProvider: {},
+            byModel: {},
+            bySurface: {},
+            persisted: true,
+          },
+        },
+      },
+      loading: false,
+    });
+    renderUsageStats();
+    expect(screen.getAllByText("Codex").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("OpenCode").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Input Tokens").length).toBeGreaterThan(0);
+
+    await act(async () => { screen.getAllByText("OpenCode")[0].click(); });
+    expect(screen.getAllByText("OpenCode client requests").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("2 / 3").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("OpenCode upstream attempts").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("1.2K").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Estimated API Cost")).toBeNull();
   });
 
 });

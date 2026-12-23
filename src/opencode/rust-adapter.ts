@@ -37,6 +37,10 @@ export interface RustRouterAdapterOptions {
   timeoutSeconds?: number;
   /** Build the body for non-Responses wires; required when protocol is not responses. */
   transform?: (req: CodexResponsesRequest) => Record<string, unknown>;
+  /** Same-request retry cap the sidecar should honour (Node normally owns key retries). */
+  maxAttempts?: number;
+  /** Total retry budget in milliseconds, forwarded to the sidecar. */
+  retryBudgetMs?: number;
   dispatcher?: Dispatcher;
 }
 
@@ -87,6 +91,16 @@ export class RustRouterAdapter implements UpstreamAdapter {
     return this.#url;
   }
 
+  /** Wire protocol this adapter asks the sidecar to execute. */
+  get protocol(): string {
+    return this.#wire;
+  }
+
+  /** Whether the adapter builds a non-Responses body locally. */
+  get hasTransform(): boolean {
+    return typeof this.#options.transform === "function";
+  }
+
   async createResponse(req: CodexResponsesRequest, signal: AbortSignal): Promise<Response> {
     const timeoutMs = (this.#options.timeoutSeconds ?? 180) * 1000;
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -111,6 +125,16 @@ export class RustRouterAdapter implements UpstreamAdapter {
     if (this.#options.sessionId) headers["x-ocx-session"] = this.#options.sessionId;
     if (this.#options.projectId) headers["x-ocx-project"] = this.#options.projectId;
     if (this.#options.apiKey) headers.authorization = `Bearer ${this.#options.apiKey}`;
+    const configuredMaxAttempts = this.#options.maxAttempts
+      ?? Number.parseInt(process.env.OCX_MAX_ATTEMPTS ?? "1", 10);
+    if (Number.isFinite(configuredMaxAttempts) && configuredMaxAttempts >= 1) {
+      headers["x-ocx-max-attempts"] = String(Math.min(8, Math.trunc(configuredMaxAttempts)));
+    }
+    const configuredBudget = this.#options.retryBudgetMs
+      ?? Number.parseInt(process.env.OCX_RETRY_BUDGET_MS ?? "60000", 10);
+    if (Number.isFinite(configuredBudget) && configuredBudget >= 0) {
+      headers["x-ocx-retry-budget-ms"] = String(Math.trunc(configuredBudget));
+    }
 
     let response: Awaited<ReturnType<typeof directFetch>>;
     try {

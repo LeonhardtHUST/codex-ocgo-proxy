@@ -4,6 +4,28 @@
 
 import { useState, useEffect, useCallback } from "preact/hooks";
 
+export interface OpenCodeUsageProviderSummary {
+  clientRequests: {
+    total: number;
+    succeeded: number;
+    failed: number;
+    cancelled: number;
+    successRate: number | null;
+  };
+  upstreamAttempts: { total: number; succeeded: number; failed: number; cancelled: number };
+  tokens: {
+    inputTokens: { total: number | null; reported: number; unknown: number };
+    outputTokens: { total: number | null; reported: number; unknown: number };
+    cachedTokens: { total: number | null; reported: number; unknown: number };
+    reasoningTokens: { total: number | null; reported: number; unknown: number };
+  };
+  officialQuota: null;
+  byProvider: Record<string, { clientRequests: number; succeeded: number; failed: number; cancelled: number; upstreamAttempts: number }>;
+  byModel: Record<string, { clientRequests: number; succeeded: number; failed: number; cancelled: number }>;
+  bySurface: Record<string, { clientRequests: number; succeeded: number; failed: number; cancelled: number }>;
+  persisted: true;
+}
+
 export interface UsageSummary {
   total_input_tokens: number;
   total_output_tokens: number;
@@ -20,6 +42,16 @@ export interface UsageSummary {
   total_request_count: number;
   total_accounts: number;
   active_accounts: number;
+  by_provider?: {
+    codex: {
+      total_input_tokens: number;
+      total_output_tokens: number;
+      total_cached_tokens: number;
+      total_request_count: number;
+      total_estimated_cost_usd: number;
+    };
+    opencode: OpenCodeUsageProviderSummary;
+  };
 }
 
 export interface UsageDataPoint {

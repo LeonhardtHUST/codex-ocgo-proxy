@@ -16,6 +16,7 @@ export function providerUnsupportedSurfaceResponse(
   c: Context,
   providerId: string | undefined,
   surface: ProviderSurface,
+  model?: string,
 ): Response {
   const provider = providerId ?? "unknown";
   return c.json(
@@ -24,10 +25,13 @@ export function providerUnsupportedSurfaceResponse(
       error: {
         type: "invalid_request_error",
         code: PROVIDER_UNSUPPORTED_SURFACE_CODE,
-        message: `Provider "${provider}" does not support the "${surface}" surface`,
+        message: model
+          ? `Provider "${provider}" model "${model}" does not support the "${surface}" surface`
+          : `Provider "${provider}" does not support the "${surface}" surface`,
         param: "model",
         provider,
         surface,
+        ...(model ? { model } : {}),
       },
     },
     400,

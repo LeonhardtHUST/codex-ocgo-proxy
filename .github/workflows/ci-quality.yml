@@ -51,6 +51,9 @@ jobs:
       - name: Build web assets
         run: npm run build:web
 
+      - name: Type-check backend
+        run: npm run typecheck
+
       # build.test.ts spins up the bundled server.mjs in a native Node
       # subprocess, which requires the codex-tls native addon for the current
       # platform (resolved from native/ via binDir/../native). Commit-shipped
@@ -72,6 +75,12 @@ jobs:
       - name: Build native addon
         working-directory: native
         run: npm run build
+
+      - name: Build ocx-router contract binary
+        run: cargo build --release --manifest-path native/ocx-router/Cargo.toml
+
+      - name: Run OpenCode Rust contract and loopback tests
+        run: npx vitest run tests/contract/opencode-protocol-parity.test.ts tests/integration/opencode-rust-router.test.ts tests/unit/opencode/rust-router.test.ts
 
       - name: Run Linux root vitest suite
         run: npm run test:linux

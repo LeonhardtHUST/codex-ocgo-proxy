@@ -27,6 +27,8 @@ let mockPort = 0;
 let seen: Seen[] = [];
 let nextStatus = 200;
 let nextBody = "";
+let holdResponse = false;
+let upstreamDisconnected: Promise<boolean> = Promise.resolve(true);
 
 async function freePort(): Promise<number> {
   return await new Promise((resolve, reject) => {
@@ -45,6 +47,7 @@ let router: RustRouterProcess;
 const describeIfBinary = binary ? describe : describe.skip;
 
 describeIfBinary("ocx-router loopback contract", () => {
+  let resolveUpstreamDisconnect: (value: boolean) => void = () => {};
   beforeAll(async () => {
     mock = createServer((req, res) => {
       let body = "";
@@ -57,6 +60,11 @@ describeIfBinary("ocx-router loopback contract", () => {
           return;
         }
         res.writeHead(200, { "content-type": "text/event-stream" });
+        if (holdResponse) {
+          res.once("close", () => resolveUpstreamDisconnect(!res.writableEnded));
+          res.write('event: response.created\ndata: {"type":"response.created","response":{"id":"resp_1"}}\n\n');
+          return;
+        }
         res.write('event: response.created\ndata: {"type":"response.created","response":{"id":"resp_1"}}\n\n');
         res.write('event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"hi"}\n\n');
         res.write('event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":5,"output_tokens":1}}}\n\n');
@@ -177,6 +185,7 @@ describeIfBinary("ocx-router loopback contract", () => {
     try {
       await adapter.createResponse({ model: "opencode:glm-5.3", input: "hi" } as unknown as CodexResponsesRequest, new AbortController().signal);
       throw new Error("expected the adapter to throw");
+      expect(seen).toHaveLength(1);
     } catch (error) {
       expect(error).toBeInstanceOf(CodexApiError);
       expect((error as CodexApiError).status).toBe(502);
@@ -184,6 +193,68 @@ describeIfBinary("ocx-router loopback contract", () => {
     } finally {
       nextStatus = 200;
       nextBody = "";
+    }
+  });
+
+  it("keeps same-request retries bounded by the Node-supplied budget", async () => {
+    seen = [];
+    nextStatus = 503;
+    nextBody = JSON.stringify({ error: { type: "server_error", message: "unavailable" } });
+    try {
+      // Default: one attempt, so Node owns cross-key retries and they cannot multiply.
+      const single = new RustRouterAdapter({
+        baseUrl: `http://127.0.0.1:${rustPort}/v1`,
+        upstream: "zen",
+        modelId: "glm-5.3",
+      });
+      await expect(single.createResponse({ model: "opencode:glm-5.3", input: "hi" } as unknown as CodexResponsesRequest, new AbortController().signal))
+        .rejects.toMatchObject({ status: 502 });
+      expect(seen).toHaveLength(1);
+
+      // Explicit budget: the sidecar retries exactly the requested number of attempts.
+      seen = [];
+      const bounded = new RustRouterAdapter({
+        baseUrl: `http://127.0.0.1:${rustPort}/v1`,
+        upstream: "zen",
+        modelId: "glm-5.3",
+        maxAttempts: 2,
+        retryBudgetMs: 5_000,
+      });
+      await expect(bounded.createResponse({ model: "opencode:glm-5.3", input: "hi" } as unknown as CodexResponsesRequest, new AbortController().signal))
+        .rejects.toMatchObject({ status: 502 });
+      expect(seen).toHaveLength(2);
+    } finally {
+      nextStatus = 200;
+      nextBody = "";
+    }
+  });
+
+  it("closes the upstream request and stops relaying when the caller cancels", async () => {
+    seen = [];
+    holdResponse = true;
+    upstreamDisconnected = new Promise<boolean>((resolve) => { resolveUpstreamDisconnect = resolve; });
+    try {
+      const adapter = new RustRouterAdapter({
+        baseUrl: `http://127.0.0.1:${rustPort}/v1`,
+        upstream: "zen",
+        modelId: "glm-5.3",
+      });
+      const controller = new AbortController();
+      const response = await adapter.createResponse(
+        { model: "opencode:glm-5.3", input: "hi", stream: true } as unknown as CodexResponsesRequest,
+        controller.signal,
+      );
+      const events = adapter.parseStream(response);
+      const first = await events.next();
+      expect(first).toMatchObject({ value: { event: "response.created" } });
+      controller.abort();
+      await expect(Promise.race([
+        upstreamDisconnected,
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
+      ])).resolves.toBe(true);
+      expect(seen).toHaveLength(1);
+    } finally {
+      holdResponse = false;
     }
   });
 

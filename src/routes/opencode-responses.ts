@@ -17,6 +17,10 @@ import { collectPassthrough, extractResponseUsage } from "./responses-passthroug
 import { recordClientKeyUsage } from "./shared/proxy-handler-utils.js";
 import { sanitizeClientMetadata } from "../proxy/openai-subagent.js";
 import { normalizeOpenCodeError } from "../opencode/error-normalization.js";
+import { resolveWireProtocol } from "../opencode/adapter.js";
+import { getOpenCodeCatalog } from "../opencode/catalog-runtime.js";
+import { resolveEntryForTier } from "../opencode/dispatch.js";
+import { recordOpenCodeUsage, type OpenCodeUsageAttempt } from "../opencode/usage-store.js";
 import { enqueueLogEntry, updateLogEntry } from "../logs/entry.js";
 import { calculateLogMetrics } from "../logs/metrics.js";
 
@@ -64,9 +68,22 @@ function sanitizeResponseMetadata(value: unknown): Record<string, string> | unde
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
+function sanitizeClientMetadataForOpenCode(value: unknown, options: { review?: boolean } = {}): Record<string, string> {
+  const source = sanitizeClientMetadata(value);
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(source)) {
+    const lower = key.toLowerCase();
+    if (lower === "authorization" || lower === "cookie" || lower === "api-key" || lower === "x-api-key") continue;
+    if (options.review && /^(?:x-|codex|openai)/i.test(lower)) continue;
+    out[key] = val;
+  }
+  return out;
+}
+
 function buildOpenCodeResponsesRequest(
   route: { resolvedModel: string },
   body: Record<string, unknown>,
+  options: { review?: boolean } = {},
 ): CodexResponsesRequest {
   const request: CodexResponsesRequest = {
     model: route.resolvedModel,
@@ -110,8 +127,8 @@ function buildOpenCodeResponsesRequest(
   }
   const metadata = sanitizeResponseMetadata(body.metadata);
   if (metadata) request.metadata = metadata;
-  if (isRecord(body.client_metadata)) {
-    const clientMetadata = sanitizeClientMetadata(body.client_metadata);
+  if (!options.review && isRecord(body.client_metadata)) {
+    const clientMetadata = sanitizeClientMetadataForOpenCode(body.client_metadata);
     if (Object.keys(clientMetadata).length > 0) request.client_metadata = clientMetadata;
   }
   if (Array.isArray(body.include) && body.include.every((value) => typeof value === "string")) {
@@ -146,7 +163,7 @@ function buildOpenCodeResponsesRequest(
 export async function handleOpenCodeResponses(
   c: Context,
   body: Record<string, unknown>,
-  route: { resolvedModel: string; modelId?: string; tier?: string },
+  route: { resolvedModel: string; modelId?: string; tier?: string; providerId?: string; surface?: string },
   options?: OpenCodeResponsesOptions,
 ): Promise<Response> {
   // Do not expose a paid upstream when the app is running in no-auth mode.
@@ -171,7 +188,40 @@ export async function handleOpenCodeResponses(
     legacyTimeoutSeconds: options.config.timeout_seconds,
   });
   const requestId = c.get("requestId") ?? randomUUID().slice(0, 8);
+  c.set("requestId", requestId);
   const startMs = Date.now();
+  const surface = route.surface ?? "responses";
+  const providerId = route.providerId ?? (route.tier === "go" ? "opencode-go" : route.tier === "zen-free" ? "opencode-zen-free" : "opencode-zen");
+  let wire: string | undefined;
+  try {
+    const tier = route.tier === "go" || route.tier === "zen" || route.tier === "zen-free" ? route.tier : undefined;
+    wire = resolveWireProtocol(resolveEntryForTier(getOpenCodeCatalog(), tier, modelId)) ?? undefined;
+  } catch { /* diagnostics only */ }
+  const attempts: OpenCodeUsageAttempt[] = [];
+  let ledgerFinalized = false;
+  let ledgerStatus = 502;
+  let ledgerErrorCode: string | undefined;
+  let ledgerUsage: OpenCodeTokens | undefined;
+  let currentAttempt: OpenCodeUsageAttempt | undefined;
+  const finalizeLedger = (outcome: OpenCodeOutcome, status: number, errorCode?: string) => {
+    if (ledgerFinalized) return;
+    ledgerFinalized = true;
+    ledgerStatus = status;
+    ledgerErrorCode = errorCode;
+    recordOpenCodeUsage({
+      requestId,
+      providerId,
+      model: modelId,
+      surface,
+      ...(wire ? { wire } : {}),
+      outcome,
+      status: ledgerStatus,
+      latencyMs: Date.now() - startMs,
+      ...(ledgerUsage ? { tokens: ledgerUsage } : {}),
+      ...(ledgerErrorCode ? { errorCode: ledgerErrorCode } : {}),
+      upstreamAttempts: attempts,
+    });
+  };
   const streamRequested = body.stream === true;
   let egressLogged = false;
   const logEgress = (provider: string, status: number, path: string, extra: Record<string, unknown> = {}) => {
@@ -195,7 +245,7 @@ export async function handleOpenCodeResponses(
     updateLogEntry(requestId, { status, latencyMs: durationMs, durationMs, ...extra });
   };
 
-  const request = buildOpenCodeResponsesRequest(route, body);
+  const request = buildOpenCodeResponsesRequest(route, body, { review: surface === "responses.review" });
 
   const abort = new AbortController();
   const deadline = AbortSignal.timeout(timeoutSeconds * 1000);
@@ -210,17 +260,40 @@ export async function handleOpenCodeResponses(
     const terminal = succeeded ? "succeeded" : clientSignal.aborted ? "cancelled" : "failed";
     finishAttempt?.(terminal);
     finishRequest(terminal);
+    if (currentAttempt && currentAttempt.outcome !== terminal) currentAttempt.outcome = terminal;
+    if (ledgerUsage && currentAttempt) currentAttempt.tokens = ledgerUsage;
+    finalizeLedger(
+      terminal,
+      succeeded ? 200 : clientSignal.aborted ? 499 : ledgerStatus,
+      succeeded ? undefined : ledgerErrorCode ?? (clientSignal.aborted ? "ocgo_cancelled" : "ocgo_request_failed"),
+    );
+  };
+  const finishClientPrecheck = (outcome: OpenCodeOutcome, status: number, code: string) => {
+    ledgerStatus = status;
+    ledgerErrorCode = code;
+    finishRequest(outcome);
+    finalizeLedger(outcome, status, code);
   };
   try {
-    if (signal.aborted) return opencodeErrorResponse(c, 499 as ContentfulStatusCode, "ocgo_cancelled", "OpenCode request cancelled");
+    if (signal.aborted) {
+      finishClientPrecheck("cancelled", 499, "ocgo_cancelled");
+      return opencodeErrorResponse(c, 499 as ContentfulStatusCode, "ocgo_cancelled", "OpenCode request cancelled");
+    }
     const session = localSession(c, body);
     const selection = options.pool.acquire(modelId, session);
-    if (selection.kind === "busy") return opencodeErrorResponse(c, 503, "ocgo_busy", "OpenCode credentials for this model are busy");
+    if (selection.kind === "busy") {
+      finishClientPrecheck("failed", 503, "ocgo_busy");
+      return opencodeErrorResponse(c, 503, "ocgo_busy", "OpenCode credentials for this model are busy");
+    }
     if (selection.kind === "backoff") {
       c.header("Retry-After", String(selection.retryAfterSeconds));
+      finishClientPrecheck("failed", 429, "ocgo_backoff");
       return opencodeErrorResponse(c, 429, "ocgo_backoff", "OpenCode credentials for this model are temporarily unavailable");
     }
-    if (selection.kind !== "selected") return opencodeErrorResponse(c, 503, "ocgo_no_credential", "No OpenCode credential is available for this model");
+    if (selection.kind !== "selected") {
+      finishClientPrecheck("failed", 503, "ocgo_no_credential");
+      return opencodeErrorResponse(c, 503, "ocgo_no_credential", "No OpenCode credential is available for this model");
+    }
     lease = selection.lease;
     const send = async (attempt: OpenCodeLease) => {
       const upstream = options.createUpstream
@@ -228,13 +301,38 @@ export async function handleOpenCodeResponses(
         : options.opencode
           ? createOpenCodeUpstream({ config: options.opencode, modelId, tier, apiKey: attempt.apiKey })
           : new OpenCodeUpstream(options.config.base_url, attempt.apiKey, timeoutSeconds);
+      const attemptRecord: OpenCodeUsageAttempt = {
+        index: attempts.length,
+        credentialId: attempt.credentialId,
+        outcome: "failed",
+        status: 0,
+        latencyMs: Date.now() - startMs,
+      };
+      attempts.push(attemptRecord);
+      currentAttempt = attemptRecord;
+      const settleAttempt = attempt.beginAttempt();
+      finishAttempt = (outcome, usage) => {
+        if (usage) {
+          ledgerUsage = usage;
+          attemptRecord.tokens = usage;
+        }
+        if (attemptRecord.outcome !== "succeeded" && attemptRecord.outcome !== "cancelled") {
+          attemptRecord.outcome = outcome;
+        }
+        settleAttempt(outcome, usage);
+      };
       try {
-        finishAttempt = undefined;
-        const response = await upstream.createResponse(request, signal, () => { finishAttempt = attempt.beginAttempt(); });
+        const response = await upstream.createResponse(request, signal);
+        attemptRecord.status = response.status;
+        ledgerStatus = response.status;
         return { upstream, response };
       } catch (error) {
         finishAttempt?.(clientSignal.aborted ? "cancelled" : "failed");
         const info = normalizeOpenCodeError(error);
+        attemptRecord.status = info?.status ?? 502;
+        attemptRecord.errorCode = info?.code ?? "ocgo_request_failed";
+        ledgerStatus = attemptRecord.status;
+        ledgerErrorCode = attemptRecord.errorCode;
         if (info && !signal.aborted) attempt.reportFailure(info.failure, info.retryAfterSeconds);
         throw error;
       }
@@ -293,7 +391,12 @@ export async function handleOpenCodeResponses(
             activeLease.complete();
             const data = event.data;
             succeeded = true;
-            finishAttempt?.("succeeded", readOpenCodeTokens(isRecord(data) ? data.response : undefined));
+            const tokens = readOpenCodeTokens(isRecord(data) ? data.response : undefined);
+            if (Object.keys(tokens).length > 0) {
+              ledgerUsage = tokens;
+              if (currentAttempt) currentAttempt.tokens = tokens;
+            }
+            finishAttempt?.("succeeded", tokens);
             const usage = isRecord(data) && isRecord(data.response) ? data.response.usage : undefined;
             streamUsage = isRecord(usage) ? extractResponseUsage(usage) : undefined;
             recordClientKeyUsage(c, route.resolvedModel, streamUsage);
@@ -302,6 +405,8 @@ export async function handleOpenCodeResponses(
         }
       } catch {
         if (!signal.aborted) {
+          ledgerStatus = 502;
+          ledgerErrorCode = "ocgo_stream_failed";
           const error = { type: "error", error: { code: "ocgo_stream_failed", message: "OpenCode stream did not complete" } };
           await writer.write(`event: error\ndata: ${JSON.stringify(error)}\n\n`);
         }
@@ -324,24 +429,36 @@ export async function handleOpenCodeResponses(
   } catch (error) {
     if (clientSignal.aborted) {
       const message = "OpenCode request cancelled";
+      ledgerStatus = 499;
+      ledgerErrorCode = "ocgo_cancelled";
+      finalizeLedger("cancelled", 499, "ocgo_cancelled");
       if (!egressLogged) logEgress("opencode", 499, "/v1/responses", { error: message });
       finalizeLog(499, { error: message });
       return opencodeErrorResponse(c, 499 as ContentfulStatusCode, "ocgo_cancelled", message);
     }
     if (deadline.aborted) {
       const message = "OpenCode request timed out";
+      ledgerStatus = 504;
+      ledgerErrorCode = "ocgo_timeout";
+      finalizeLedger("failed", 504, "ocgo_timeout");
       if (!egressLogged) logEgress("opencode", 504, "/v1/responses", { error: message });
       finalizeLog(504, { error: message });
       return opencodeErrorResponse(c, 504, "ocgo_timeout", message);
     }
     const info = normalizeOpenCodeError(error);
     if (info) {
+      ledgerStatus = info.status;
+      ledgerErrorCode = info.code;
+      finalizeLedger("failed", info.status, info.code);
       if (info.retryAfterSeconds !== undefined) c.header("Retry-After", String(info.retryAfterSeconds));
       if (!egressLogged) logEgress("opencode", info.status, "/v1/responses", { error: info.message });
       finalizeLog(info.status, { error: info.message });
       return opencodeErrorResponse(c, info.status as ContentfulStatusCode, info.code, info.message);
     }
     const message = "OpenCode request did not complete";
+    ledgerStatus = 502;
+    ledgerErrorCode = "ocgo_request_failed";
+    finalizeLedger("failed", 502, "ocgo_request_failed");
     if (!egressLogged) logEgress("opencode", 502, "/v1/responses", { error: message });
     finalizeLog(502, { error: message });
     return opencodeErrorResponse(c, 502, "ocgo_request_failed", message);

@@ -40,7 +40,8 @@ describe("opencode model views", () => {
       context_window: 1_000_000,
       max_output_tokens: 64_000,
     });
-    expect(view.capabilities).toEqual({ tools: true, reasoning: true });
+    expect(view.capabilities).toEqual({ tools: true, reasoning: true, surfaces: ["chat"] });
+    expect(view.surfaces).toEqual(["chat"]);
     expect(view.supported_reasoning_efforts).toEqual([
       { reasoning_effort: "low", description: "low" },
       { reasoning_effort: "medium", description: "medium" },

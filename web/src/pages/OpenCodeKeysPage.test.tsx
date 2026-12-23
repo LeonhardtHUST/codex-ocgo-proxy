@@ -134,3 +134,43 @@ it("shows the zen-free pool state and resets only through the admin endpoint", a
   await act(async () => { click("Reset all"); });
   expect(scope).toBe("all");
 });
+
+it("shows persisted local usage and the capability matrix from admin endpoints", async () => {
+  const usage = {
+    clientRequests: { total: 3, succeeded: 2, failed: 1, cancelled: 0, successRate: 2 / 3 },
+    upstreamAttempts: { total: 4, succeeded: 2, failed: 2, cancelled: 0 },
+    tokens: {
+      inputTokens: { total: 120, reported: 2, unknown: 1 },
+      outputTokens: { total: 30, reported: 2, unknown: 1 },
+      cachedTokens: { total: 20, reported: 1, unknown: 2 },
+      reasoningTokens: { total: null, reported: 0, unknown: 3 },
+    },
+    officialQuota: null,
+    byProvider: { "opencode-zen": { clientRequests: 3, succeeded: 2, failed: 1, cancelled: 0, upstreamAttempts: 4 } },
+    byModel: { "mock-model": { clientRequests: 3, succeeded: 2, tokens: { inputTokens: { total: 120, reported: 2, unknown: 1 }, outputTokens: { total: 30, reported: 2, unknown: 1 } } } },
+    bySurface: { responses: { clientRequests: 3, succeeded: 2, failed: 1, cancelled: 0 } },
+  };
+  const status = {
+    capability_matrix: [
+      { surface: "responses", opencode: true, evidence: "tests/unit/routes/opencode-responses.test.ts" },
+      { surface: "responses.compact", opencode: false, evidence: null },
+    ],
+  };
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === "/admin/opencode/usage") return Response.json(usage);
+    if (url === "/admin/opencode/status") return Response.json(status);
+    if (url === "/admin/opencode/zen-free") return Response.json({ enabled: false, pool_all_keys: false, snapshot: null });
+    return Response.json({ enabled: true, credentials: [entry], clientRequests: { started: 3, succeeded: 2, failed: 1, cancelled: 0 } });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  await act(async () => { render(<OpenCodeKeysPage masterApiKey="fake-app-master" />, root); });
+  await waitForText("Local usage (persisted)");
+  await waitForText("Capability matrix");
+  await vi.waitFor(() => {
+    expect(root.textContent).toContain("Succeeded: 2");
+    expect(root.textContent).toContain("mock-model (3)");
+    expect(root.textContent).toContain("opencode-zen (3)");
+    expect(root.textContent).toContain("responses: supported");
+    expect(root.textContent).toContain("responses.compact: unsupported");
+  });
+});

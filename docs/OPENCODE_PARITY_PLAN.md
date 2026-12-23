@@ -1,6 +1,6 @@
 # OpenCode 功能对等补齐计划
 
-状态：待执行  
+状态：已执行（P0–P5 已落地，mock 合同与回归测试通过）  
 基线：`dev` @ `4fa7041`（`opencode` 核心路由、W8 provider 统一、zen-free 面板与 Rust 错误契约已落地）  
 适用目标：让 OpenCode（`opencode-go` / `opencode-zen` / `opencode-zen-free`）在**已有可靠 mock 合同证据**的范围内，与 Codex / Custom 享有同等的入口覆盖、管理体验、可观测性与 Rust 路由语义；不具备上游合同证据的能力继续显式拒绝，不做伪装。
 

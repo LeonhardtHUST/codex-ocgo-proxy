@@ -22,6 +22,12 @@ npm run test:contract
 | `invalid-key-401` | chat-completions | 同上 | 同上 |
 | `model-denied-403` | messages | 同上 | 同上 |
 
+派发层契约（`tests/unit/opencode/dispatch.test.ts`、`tests/integration/opencode-rust-router.test.ts`）：
+`createOpenCodeUpstream` 按目录 `resolveWireProtocol` 选择 rust wire，不得硬编码 `responses`；
+google/images/embeddings 显式回落 TS adapter（`rust_unsupported_wire`）。Node 通过
+`x-ocx-max-attempts` / `x-ocx-retry-budget-ms` 下发重试预算，Rust 默认只执行 1 次同请求尝试，
+避免与 Node 换 Key 重试叠加（`OCX_MAX_ATTEMPTS` / `OCX_RETRY_BUDGET_MS` 可覆盖）。
+
 两个实现分别是：
 
 - **TypeScript**：`OpenCodeAdapter` → 按协议委派 `ResponsesUpstream` / `OpenAIUpstream` / `AnthropicUpstream`；
@@ -53,4 +59,8 @@ npm run test:contract
 - 契约不覆盖：凭据选择、额度组、fallback 图遍历（这些留在 Node 侧，另有单测）；也不覆盖 header 注入的
   主机判定（`applyOpenCodeHeaders` 只对 `opencode.ai` 生效，有独立单测）。
 - `tests/integration/opencode-rust-router.test.ts` 另外锁定真实二进制的回环合同：`x-ocx-*` 控制头、Bearer 转发、
-  `x-opencode-session` / `x-opencode-project` / `x-opencode-client` / `User-Agent` 注入、free-limit 与 5xx 错误映射。
+  `x-opencode-session` / `x-opencode-project` / `x-opencode-client` / `User-Agent` 注入、free-limit 与 5xx 错误映射，
+  以及默认单次尝试 / 显式重试预算与取消释放。
+- 其他 surface 入口（count_tokens、Gemini、review、Images、Embeddings、WebSocket）的 mock 合同见
+  `tests/unit/routes/opencode-capabilities.test.ts`、`tests/integration/opencode-websocket.test.ts`；
+  provider 声明与路由拒绝表一致性见 `tests/unit/opencode/provider-surfaces.test.ts`。

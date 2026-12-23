@@ -191,7 +191,7 @@ export function createResponsesRoutes(
           headers: Object.fromEntries(c.req.raw.headers.entries()),
         }),
       });
-      return handleWithFallback(c, body, routeMatch, openCode ? { ...openCode, ...(fallbackUpstream ? { fallbackUpstream } : {}) } : undefined);
+      return handleWithFallback(c, body, { ...routeMatch, surface }, openCode ? { ...openCode, ...(fallbackUpstream ? { fallbackUpstream } : {}) } : undefined);
     }
 
     if (routeMatch.kind === "not-found") {

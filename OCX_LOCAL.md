@@ -46,7 +46,8 @@ curl.exe -H "Authorization: Bearer $env:KEY" http://127.0.0.1:8080/admin/opencod
 
 - `enabled`：兼容字段，恒为 `true`；OpenCode 家族与 `codex-official` 一样始终登记，没有全局启用开关；
 - `rust_routing.router.state`：`disabled` / `starting` / `ready` / `degraded`，`degraded` 一定带 `lastError`；
-- `providers`：每个 provider 的 `id` / `kind` / `enabled` / `priority`（`opencode-go` / `opencode-zen` / `opencode-zen-free` / `codex-official` / `codex-fallback`）。
+- `providers`：每个 provider 的 `id` / `kind` / `enabled` / `priority` / `surfaces` / `capabilities` / `endpoints`；
+- `rust_routing.supported_wires` / `unsupported_wires` 与 `capability_matrix`：Rust 支持范围、降级原因与各 surface 的测试证据。
 
 ### Rust 路由配置
 
@@ -92,15 +93,30 @@ messages），协议缓存按（上游, 模型）二元组建立，不按模型 
 
 ## 能力与限制
 
-已打通三类入站：`POST /v1/responses`、`POST /v1/chat/completions`、`POST /v1/messages`。
+OpenCode provider 声明的入站 surface 以 `ProviderDescriptor.capabilities.surfaces` 为唯一事实源，并在
+`GET /admin/opencode/status`（含 `capability_matrix` 与测试证据）、`GET /v1/opencode/catalog` 和 `/v1/models`
+（模型级 `surfaces`）公开：
+
+- 已支持：`responses`、`responses.review`（剥离内部 review metadata）、`chat`、`messages`、
+  `messages.count_tokens`（本地估算、零上游/零凭据读取）、`google.generate`、`google.count_tokens`（本地估算）、
+  `images`（generations/edits，按目录 `images` wire 或 image 输出模态 gate）、`embeddings`（按目录 `embeddings` wire gate）、
+  `websocket`（回派 POST `/v1/responses`）。
+- 仍需显式拒绝：`responses.compact`、`responses.alpha_search`（上游无官方合同，返回 400 `provider_unsupported_surface`，
+  不落入 Codex/Custom，也不把 compact 当普通生成）。
+
 `/v1/models` 与 `GET /v1/opencode/catalog` 提供上下文长度、输出上限、模态、能力、思考档位与定价。
 `/v1/responses` 支持流式/非流式、文本与函数工具、`max_output_tokens` / `temperature` / `top_p` 等通用字段转发；
-`chat` / `messages` 经 OpenCode bridge 复用同一套凭据池、换 Key 与错误归一化语义。
+`chat` / `messages` / Gemini 经统一 `handleOpenCodeWithFormat` 复用同一套凭据池、换 Key、错误归一化与指标；
+Images / Embeddings 经 `handleOpenCodeJson` 复用相同租约与重试语义。未配置桥接时返回 503 `ocgo_unavailable`，不会回退 Codex/Custom。
 
-OpenCode provider descriptor 显式声明已实现的入站 surface（`responses` / `chat` / `messages`）。以下入口对 OpenCode 模型
-**明确拒绝**（返回 400 `provider_unsupported_surface`，不静默落入 Codex/Custom，也不把 compact 当普通生成）：
-Images、Embeddings、Gemini GenerateContent、Responses WebSocket、`/responses/compact`、`/responses/review`、
-`/alpha/search`、`/v1/messages/count_tokens`。未配置桥接时 `chat` / `messages` 返回 503 `ocgo_unavailable`，不会回退 Codex/Custom。
+本地用量持久化到 `data/opencode-usage.jsonl`，通过 `GET /admin/opencode/usage` 与
+`GET /admin/usage-stats/summary` 的 `by_provider.opencode` 查看；客户端请求与上游尝试分开统计，token 缺失为 unknown，
+官方配额始终为 unknown/null。Usage Stats 支持 `history?provider=codex|opencode|all`。
+
+Rust 路由只执行 `responses` / `chat-completions` / `messages` 三种 wire，由 Node 按目录 `resolveWireProtocol` 选择并下发
+`x-ocx-protocol`；google/images/embeddings 等无 Rust 合同的 wire 显式回落 TypeScript adapter（`rust_unsupported_wire`）。
+同请求重试默认由 Node 控制（Rust 默认 1 次，可用 `x-ocx-max-attempts` / `x-ocx-retry-budget-ms` 或
+`OCX_MAX_ATTEMPTS` / `OCX_RETRY_BUDGET_MS` 调整），避免双跳重试放大。
 
 ## 回退图
 

@@ -17,10 +17,28 @@ import type { ApiKeyPool } from "../auth/api-key-pool.js";
 import type { ClientKeyPool } from "../auth/client-key-pool.js";
 import { extractProxyApiKey } from "../utils/extract-api-key.js";
 import { getOpenCodeCatalog, openCodeRuntimeStatus, type OpenCodeProviderSummary } from "../opencode/catalog-runtime.js";
-import { CODEX_FALLBACK_PROVIDER_ID, type ProviderDescriptor } from "../opencode/providers.js";
+import { CODEX_FALLBACK_PROVIDER_ID, PROVIDER_SURFACES, createOpenCodeProvider, providerSupportsSurface, type ProviderDescriptor, type ProviderSurface } from "../opencode/providers.js";
+import { RUST_SUPPORTED_WIRES } from "../opencode/dispatch.js";
 import type { FallbackUpstreamStore } from "../auth/fallback-upstream.js";
 import { getActiveRustRouter } from "../opencode/rust-router.js";
 import { buildModelViews, toCatalogRow } from "../opencode/models-view.js";
+
+/** Mock-contract evidence file for each client-facing surface. */
+const CAPABILITY_TEST_EVIDENCE: Record<ProviderSurface, string> = {
+  responses: "tests/unit/routes/opencode-responses.test.ts",
+  "responses.review": "tests/unit/routes/opencode-capabilities.test.ts",
+  "responses.compact": "tests/unit/routes/opencode-responses.test.ts",
+  "responses.alpha_search": "tests/unit/routes/opencode-responses.test.ts",
+  chat: "tests/unit/routes/opencode-chat-messages.test.ts",
+  messages: "tests/unit/routes/opencode-chat-messages.test.ts",
+  "messages.count_tokens": "tests/unit/routes/opencode-capabilities.test.ts",
+  google: "tests/unit/routes/opencode-capabilities.test.ts",
+  "google.generate": "tests/unit/routes/opencode-capabilities.test.ts",
+  "google.count_tokens": "tests/unit/routes/opencode-capabilities.test.ts",
+  images: "tests/unit/routes/opencode-capabilities.test.ts",
+  embeddings: "tests/unit/routes/opencode-capabilities.test.ts",
+  websocket: "tests/integration/opencode-websocket.test.ts",
+};
 
 // --- Routes ---
 
@@ -183,6 +201,16 @@ export function createModelRoutes(apiKeyPool?: ApiKeyPool, clientKeyPool?: Clien
       enabled: provider.enabled,
       priority: provider.priority,
       ...(provider.label ? { label: provider.label } : {}),
+      ...(provider.capabilities.surfaces ? { surfaces: [...provider.capabilities.surfaces] } : {}),
+      capabilities: {
+        tools: provider.capabilities.tools,
+        images: provider.capabilities.images,
+        reasoning: provider.capabilities.reasoning,
+        streaming: provider.capabilities.streaming,
+        promptCacheKey: provider.capabilities.promptCacheKey,
+        ...(provider.capabilities.surfaces ? { surfaces: [...provider.capabilities.surfaces] } : {}),
+      },
+      endpoints: { ...provider.endpoints },
     }));
   }
 
@@ -395,8 +423,26 @@ export function createModelRoutes(apiKeyPool?: ApiKeyPool, clientKeyPool?: Clien
         enabled: config.opencode.rust_routing.enabled,
         port: config.opencode.rust_routing.port,
         legacy_sidecar: config.opencode.rust_routing.legacy_sidecar,
+        supported_wires: [...RUST_SUPPORTED_WIRES],
+        unsupported_wires: {
+          google: "rust_unsupported_wire",
+          images: "rust_unsupported_wire",
+          embeddings: "rust_unsupported_wire",
+          systemone: "rust_unsupported_wire",
+          live: "rust_unsupported_wire",
+        },
+        retry_budget: {
+          env: ["OCX_MAX_ATTEMPTS", "OCX_RETRY_BUDGET_MS"],
+          controlled_by: "node",
+        },
         router: getActiveRustRouter()?.status() ?? null,
       },
+      surfaces: [...PROVIDER_SURFACES],
+      capability_matrix: PROVIDER_SURFACES.map((surface) => ({
+        surface,
+        opencode: providerSupportsSurface(createOpenCodeProvider("go"), surface),
+        evidence: CAPABILITY_TEST_EVIDENCE[surface] ?? null,
+      })),
       ...openCodeRuntimeStatus(providerSummaries()),
     });
   });

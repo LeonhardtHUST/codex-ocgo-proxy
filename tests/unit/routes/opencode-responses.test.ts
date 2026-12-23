@@ -8,6 +8,12 @@ import type { OpenCodeCredential } from "@src/auth/opencode-key-store.js";
 import { OpenCodePool } from "@src/auth/opencode-pool.js";
 import { UpstreamRouter } from "@src/proxy/upstream-router.js";
 import { createResponsesRoutes } from "@src/routes/responses.js";
+import {
+  OpenCodeUsageLedger,
+  createMemoryOpenCodeUsagePersistence,
+  resetOpenCodeUsageLedger,
+  setOpenCodeUsageLedger,
+} from "@src/opencode/usage-store.js";
 import { ApiKeyPool } from "@src/auth/api-key-pool.js";
 import { createChatRoutes } from "@src/routes/chat.js";
 import { createEmbeddingsRoutes } from "@src/routes/embeddings.js";
@@ -45,6 +51,7 @@ describe("OpenCode Responses via the app route and real loopback transport", () 
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    setOpenCodeUsageLedger(new OpenCodeUsageLedger(createMemoryOpenCodeUsagePersistence()));
     received = [];
     credentials = [credential];
     failures = {}; now = 0;
@@ -107,6 +114,7 @@ describe("OpenCode Responses via the app route and real loopback transport", () 
   });
 
   afterEach(async () => {
+    resetOpenCodeUsageLedger();
     await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
   });
 
@@ -355,7 +363,6 @@ describe("OpenCode Responses via the app route and real loopback transport", () 
 
   it.each([
     ["/v1/responses/compact", "responses.compact"],
-    ["/v1/responses/review", "responses.review"],
     ["/v1/alpha/search", "responses.alpha_search"],
   ] as const)("rejects OpenCode on %s without contacting any provider", async (path, surface) => {
     const response = await send({}, master, path);
@@ -367,14 +374,36 @@ describe("OpenCode Responses via the app route and real loopback transport", () 
     expect(received).toEqual([]);
   });
 
+  it("serves /v1/responses/review for OpenCode after stripping internal review metadata", async () => {
+    const response = await send({
+      stream: false,
+      client_metadata: { authorization: "secret", "x-openai-subagent": "review", "x-codex-turn-state": "internal" },
+      metadata: { user: "u1" },
+    }, master, "/v1/responses/review");
+    expect(response.status).toBe(200);
+    await response.json();
+    expect(received).toHaveLength(1);
+    const upstream = JSON.parse(received[0].raw) as Record<string, unknown>;
+    expect(upstream).toMatchObject({ model: "opencode-go/kimi-k2.5", metadata: { user: "u1" } });
+    expect(upstream).not.toHaveProperty("client_metadata");
+    expect(received[0].raw).not.toContain("secret");
+  });
+
+  it("answers /v1/messages/count_tokens locally for OpenCode without reading credentials or upstream", async () => {
+    const response = await send({ messages: [{ role: "user", content: "Hello" }] }, master, "/v1/messages/count_tokens");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ input_tokens: expect.any(Number) });
+    expect(store.readCredentials).not.toHaveBeenCalled();
+    expect(received).toEqual([]);
+    expect(codex).not.toHaveBeenCalled();
+    expect(direct).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ["/v1/messages/count_tokens", { messages: [{ role: "user", content: "Hello" }] }, "messages.count_tokens"],
-    [`/v1beta/models/${model}:generateContent`, {}, "google"],
-    [`/v1beta/models/${model}:countTokens`, {}, "google"],
     ["/v1/images/generations", { prompt: "Hello" }, "images"],
     ["/v1/images/edits", {}, "images"],
     ["/v1/embeddings", {}, "embeddings"],
-  ] as const)("rejects OpenCode on incompatible endpoint %s", async (path, body, surface) => {
+  ] as const)("rejects OpenCode on incompatible model/endpoint %s", async (path, body, surface) => {
     const response = await send(body, master, path);
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
@@ -384,6 +413,21 @@ describe("OpenCode Responses via the app route and real loopback transport", () 
     expect(received).toEqual([]);
     expect(codex).not.toHaveBeenCalled();
     expect(direct).not.toHaveBeenCalled();
+  });
+
+  it("fails explicitly when the Gemini OpenCode bridge is missing", async () => {
+    const response = await send({ contents: [{ role: "user", parts: [{ text: "Hello" }] }] }, master, `/v1beta/models/${model}:generateContent`);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: "ocgo_unavailable" } });
+    expect(store.readCredentials).not.toHaveBeenCalled();
+  });
+
+  it("answers Gemini :countTokens locally for OpenCode without reading credentials or upstream", async () => {
+    const response = await send({ contents: [{ role: "user", parts: [{ text: "Hello" }] }] }, master, `/v1beta/models/${model}:countTokens`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ totalTokens: expect.any(Number) });
+    expect(store.readCredentials).not.toHaveBeenCalled();
+    expect(received).toEqual([]);
   });
 
   it.each([

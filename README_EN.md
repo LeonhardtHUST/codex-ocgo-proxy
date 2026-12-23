@@ -36,7 +36,7 @@
 
 ---
 
-**OpenCodeX-Router** is a local AI coding gateway that exposes both [Codex Desktop](https://openai.com/codex) and OpenCode (Go / Zen / Zen Free) through standard protocol endpoints — OpenAI `/v1/chat/completions`, Anthropic `/v1/messages`, Gemini, Codex `/v1/responses` passthrough, and an optional Ollama-compatible `/api/chat` bridge. opencode and codex are treated as co-equal first-class providers. Use these coding models directly in Cursor, Claude Code, Continue, Pi, or any compatible client.
+**OpenCodeX-Router** is a local AI coding gateway that exposes both [Codex Desktop](https://openai.com/codex) and OpenCode (Go / Zen / Zen Free) through standard protocol endpoints — OpenAI `/v1/chat/completions`, Anthropic `/v1/messages` (including local `count_tokens`), Gemini `generateContent`/`streamGenerateContent`/`countTokens`, OpenAI Images/Embeddings, Codex `/v1/responses` passthrough and WebSocket, `/v1/responses/review`, and an optional Ollama-compatible `/api/chat` bridge. OpenCode local usage is persisted and broken down by provider; `/v1/responses/compact` and `/v1/alpha/search` remain explicitly unsupported for OpenCode because no upstream contract exists. opencode and codex are treated as co-equal first-class providers. Use these coding models directly in Cursor, Claude Code, Continue, Pi, or any compatible client.
 
 Just a ChatGPT or OpenCode account (or a third-party API key provider) and this gateway — your own AI coding assistant gateway, running locally.
 

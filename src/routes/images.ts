@@ -14,7 +14,14 @@
  */
 
 import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
-import { isUnsupportedProviderSurface } from "../opencode/providers.js";
+import { isOpenCodeProviderRoute, isUnsupportedProviderSurface } from "../opencode/providers.js";
+import { handleOpenCodeJson, type OpenCodeBridge } from "./opencode-bridge.js";
+import { opencodeErrorResponse } from "./opencode-responses.js";
+import { getOpenCodeCatalog } from "../opencode/catalog-runtime.js";
+import { resolveEntryForTier, resolveOpenCodeModelTarget } from "../opencode/dispatch.js";
+import { entrySupportsSurface } from "../opencode/model.js";
+import type { OpenCodeTier } from "../opencode/namespace.js";
+import { stripOpenCodeNamespace } from "../opencode/namespace.js";
 import { Hono, type Context } from "hono";
 import type { AccountPool } from "../auth/account-pool.js";
 import type { ClientKeyPool } from "../auth/client-key-pool.js";
@@ -198,6 +205,7 @@ export function createImagesRoutes(
   proxyPool?: ProxyPool,
   clientKeyPool?: ClientKeyPool,
   upstreamRouter?: UpstreamRouter,
+  opencodeBridge?: OpenCodeBridge,
 ): Hono {
   const app = new Hono();
   app.onError(errorHandler);
@@ -304,6 +312,42 @@ export function createImagesRoutes(
       if (routeMatch.kind === "provider") {
         if (isUnsupportedProviderSurface(routeMatch.descriptor, "images")) {
           return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "images");
+        }
+        if (isOpenCodeProviderRoute(routeMatch)) {
+          const bareId = routeMatch.modelId ?? stripOpenCodeNamespace(rawModel, { legacyOpenCode: true }) ?? rawModel;
+          const tier = routeMatch.tier as OpenCodeTier | undefined;
+          const entry = resolveEntryForTier(getOpenCodeCatalog(), tier, bareId);
+          if (!entrySupportsSurface(entry, "images")) {
+            return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "images", rawModel);
+          }
+          if (!opencodeBridge) {
+            return opencodeErrorResponse(c, 503, "ocgo_unavailable", "OpenCode provider is not configured for images");
+          }
+          const modelCheck = validateClientKeyModel(c, rawModel);
+          if (!modelCheck.allowed) {
+            c.status(403);
+            return c.json({
+              type: "error",
+              error: { type: "invalid_request_error", code: "model_not_allowed", message: modelCheck.message, param: "model" },
+            });
+          }
+          const kindPath = kind === "generations" ? "images/generations" : "images/edits";
+          return handleOpenCodeJson({
+            c,
+            bridge: opencodeBridge,
+            route: routeMatch,
+            surface: "images",
+            clientModel: rawModel,
+            wire: "images",
+            logPath: `/v1/${kindPath}`,
+            buildUrl: () => {
+              const target = opencodeBridge.opencode
+                ? resolveOpenCodeModelTarget(opencodeBridge.opencode, bareId, tier)
+                : { root: opencodeBridge.legacy.base_url };
+              return `${target.root.replace(/\/+$/, "")}/openai/v1/${kindPath}`;
+            },
+            buildBody: () => ({ ...(rawBody as Record<string, unknown>), model: bareId }),
+          });
         }
         return modelNotFound(c, rawModel);
       }

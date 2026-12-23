@@ -67,6 +67,16 @@ export interface OpenCodeModelEntry {
 
 const CHAT_MODALITY = ["text"];
 
+/** Whether one catalog entry can serve a multimodal/embedding surface. */
+export function entrySupportsSurface(
+  entry: Pick<OpenCodeModelEntry, "protocols" | "outputModalities"> | undefined,
+  surface: "images" | "embeddings",
+): boolean {
+  if (!entry) return false;
+  if (surface === "images") return entry.protocols.includes("images") || entry.outputModalities.includes("image");
+  return entry.protocols.includes("embeddings");
+}
+
 /** Usable as a chat model (the only kind /models advertises). */
 export function isChatSelectable(entry: OpenCodeModelEntry): boolean {
   if (!entry.selectable) return false;

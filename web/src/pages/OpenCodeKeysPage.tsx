@@ -44,6 +44,20 @@ interface ZenStatus {
   pool_all_keys: boolean;
   snapshot: ZenSnapshot | null;
 }
+interface TokenSummary { total: number | null; reported: number; unknown: number }
+interface OpenCodeUsage {
+  clientRequests: { total: number; succeeded: number; failed: number; cancelled: number; successRate: number | null };
+  upstreamAttempts: { total: number; succeeded: number; failed: number; cancelled: number };
+  tokens: { inputTokens: TokenSummary; outputTokens: TokenSummary; cachedTokens: TokenSummary; reasoningTokens: TokenSummary };
+  officialQuota: null;
+  byProvider: Record<string, { clientRequests: number; succeeded: number; failed: number; cancelled: number; upstreamAttempts: number }>;
+  byModel: Record<string, { clientRequests: number; succeeded: number; tokens: { inputTokens: TokenSummary; outputTokens: TokenSummary } }>;
+  bySurface: Record<string, { clientRequests: number; succeeded: number; failed: number; cancelled: number }>;
+}
+interface ProviderStatus {
+  surfaces?: string[];
+  capability_matrix?: Array<{ surface: string; opencode: boolean; evidence?: string | null }>;
+}
 
 export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
   const { lang, t } = useI18n();
@@ -52,6 +66,8 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
   const unknown = label("Unknown", "未知");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [zen, setZen] = useState<ZenStatus | null>(null);
+  const [usage, setUsage] = useState<OpenCodeUsage | null>(null);
+  const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState("");
@@ -82,6 +98,18 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
     const data = await (await request(zenPath, "GET", undefined, signal)).json() as ZenStatus;
     if (!signal?.aborted) setZen(data && typeof data === "object" ? data : null);
   }, [request]);
+  const loadUsage = useCallback(async (signal?: AbortSignal) => {
+    const data = await (await request("/admin/opencode/usage", "GET", undefined, signal)).json() as Partial<OpenCodeUsage>;
+    if (!signal?.aborted && data && typeof data === "object" && data.clientRequests && data.tokens) {
+      setUsage(data as OpenCodeUsage);
+    }
+  }, [request]);
+  const loadStatus = useCallback(async (signal?: AbortSignal) => {
+    const data = await (await request("/admin/opencode/status", "GET", undefined, signal)).json() as ProviderStatus;
+    if (!signal?.aborted && data && typeof data === "object" && Array.isArray(data.capability_matrix)) {
+      setProviderStatus(data);
+    }
+  }, [request]);
   useEffect(() => {
     if (masterApiKey === "Loading...") return;
     const controller = new AbortController();
@@ -89,8 +117,10 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
     setZenError("");
     void load(controller.signal).catch(() => { if (!controller.signal.aborted) setError("load"); });
     void loadZen(controller.signal).catch(() => { if (!controller.signal.aborted) setZenError("load"); });
+    void loadUsage(controller.signal).catch(() => {});
+    void loadStatus(controller.signal).catch(() => {});
     return () => controller.abort();
-  }, [load, loadZen, masterApiKey]);
+  }, [load, loadZen, loadUsage, loadStatus, masterApiKey]);
 
   async function run(action: () => Promise<unknown>, onDone?: () => void, message?: string) {
     if (pending.current) return;
@@ -102,7 +132,7 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
       await action();
       onDone?.();
       if (message) setNotice(message);
-      await Promise.all([load(), loadZen().catch(() => {})]);
+      await Promise.all([load(), loadZen().catch(() => {}), loadUsage().catch(() => {}), loadStatus().catch(() => {})]);
       setZenError("");
     } catch (e) {
       setError(e instanceof Error && /^HTTP \d{3}$/.test(e.message) ? e.message : "load");
@@ -152,8 +182,39 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
     {error && <p role="alert" class="text-sm text-red-600 dark:text-red-400">{label("OpenCode operation failed. Check the administrator session and key configuration.", "OpenCode 操作失败，请检查管理员会话和凭据配置。")} {error !== "load" && error}</p>}
     {notice && <p role="status" class="text-sm">{notice}</p>}
     {requests && <p class="text-sm text-slate-500 dark:text-text-dim">
-      {label("Client requests", "客户端请求")}: {requests.started} · {label("Succeeded", "成功")}: {requests.succeeded} · {label("Failed", "失败")}: {requests.failed} · {label("Cancelled", "取消")}: {requests.cancelled}. {label("Official quota: unknown. Local counters reset on restart.", "官方配额未知。本地计数在重启后清零。")}
+      {label("Client requests", "客户端请求")}: {requests.started} · {label("Succeeded", "成功")}: {requests.succeeded} · {label("Failed", "失败")}: {requests.failed} · {label("Cancelled", "取消")}: {requests.cancelled}. {label("Official quota: unknown. Local usage history is persisted locally.", "官方配额未知。本地用量历史会持久化保存。")}
     </p>}
+    <section class="space-y-2 rounded-lg border border-gray-200 dark:border-border-dark bg-white dark:bg-card-dark p-4">
+      <h2 class="font-medium">{label("Local usage (persisted)", "本地用量（持久化）")}</h2>
+      {!usage && <p class="text-xs text-slate-500 dark:text-text-dim">{label("Usage history is loading or unavailable.", "用量历史正在加载或暂不可用。")}</p>}
+      {usage && <>
+        <p class="text-sm">
+          {label("Client requests", "客户端请求")}: {usage.clientRequests.total} · {label("Succeeded", "成功")}: {usage.clientRequests.succeeded} · {label("Failed", "失败")}: {usage.clientRequests.failed} · {label("Cancelled", "取消")}: {usage.clientRequests.cancelled} · {label("Success rate", "成功率")}: {usage.clientRequests.successRate === null ? unknown : `${Math.round(usage.clientRequests.successRate * 100)}%`}
+        </p>
+        <p class="text-xs text-slate-500 dark:text-text-dim">
+          {label("Upstream attempts", "上游尝试")}: {usage.upstreamAttempts.total} ({label("ok", "成功")} {usage.upstreamAttempts.succeeded} / {label("failed", "失败")} {usage.upstreamAttempts.failed} / {label("cancelled", "取消")} {usage.upstreamAttempts.cancelled}) · {label("Official quota", "官方配额")}: {unknown}
+        </p>
+        <p class="text-xs text-slate-500 dark:text-text-dim">
+          {label("Input tokens", "输入 token")}: {tokenText(usage.tokens.inputTokens)} · {label("Output tokens", "输出 token")}: {tokenText(usage.tokens.outputTokens)} · {label("Cached input", "缓存输入")}: {tokenText(usage.tokens.cachedTokens)} · {label("Reasoning", "推理")}: {tokenText(usage.tokens.reasoningTokens)}
+        </p>
+        <p class="text-xs text-slate-500 dark:text-text-dim">
+          {label("By model", "按模型")}: {Object.entries(usage.byModel).length === 0 ? label("No persisted requests yet.", "尚无持久化请求。") : Object.entries(usage.byModel).slice(0, 8).map(([model, item]) => `${model} (${item.clientRequests})`).join(" · ")}
+        </p>
+        <p class="text-xs text-slate-500 dark:text-text-dim">
+          {label("By provider", "按提供商")}: {Object.entries(usage.byProvider).length === 0 ? "-" : Object.entries(usage.byProvider).map(([id, item]) => `${id} (${item.clientRequests})`).join(" · ")}
+        </p>
+      </>}
+    </section>
+    {providerStatus?.capability_matrix && <section class="space-y-2 rounded-lg border border-gray-200 dark:border-border-dark bg-white dark:bg-card-dark p-4">
+      <h2 class="font-medium">{label("Capability matrix", "能力矩阵")}</h2>
+      <div class="flex flex-wrap gap-1">
+        {providerStatus.capability_matrix.map((surface) => (
+          <span key={surface.surface} title={surface.evidence ?? undefined} class={`text-xs rounded px-2 py-0.5 border ${surface.opencode ? "border-emerald-300 text-emerald-700 dark:text-emerald-400" : "border-gray-200 dark:border-border-dark text-slate-400 dark:text-text-dim"}`}>
+            {surface.surface}: {surface.opencode ? label("supported", "支持") : label("unsupported", "不支持")}
+          </span>
+        ))}
+      </div>
+    </section>}
     <section class="space-y-2 rounded-lg border border-gray-200 dark:border-border-dark bg-white dark:bg-card-dark p-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>

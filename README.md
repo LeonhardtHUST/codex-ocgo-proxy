@@ -39,7 +39,7 @@
 
 ---
 
-**OpenCodeX-Router** 是一个本地 AI 编程网关，把 [Codex Desktop](https://openai.com/codex) 与 OpenCode（Go / Zen / Zen Free）统一以 OpenAI / Anthropic / Gemini 标准协议对外暴露：OpenAI `/v1/chat/completions`、Anthropic `/v1/messages`、Gemini、Codex `/v1/responses` 直通，以及可选 Ollama `/api/chat` 兼容桥接。opencode 与 codex 同为一级 provider。通过本项目，您可以在 Cursor、Claude Code、Continue、Pi 等任何兼容上述协议的客户端中直接使用这些编程模型。
+**OpenCodeX-Router** 是一个本地 AI 编程网关，把 [Codex Desktop](https://openai.com/codex) 与 OpenCode（Go / Zen / Zen Free）统一以 OpenAI / Anthropic / Gemini 标准协议对外暴露：OpenAI `/v1/chat/completions`、Anthropic `/v1/messages`（含本地 `count_tokens`）、Gemini `generateContent` / `streamGenerateContent` / `countTokens`、OpenAI Images / Embeddings、Codex `/v1/responses` 直通与 WebSocket、`/v1/responses/review`，以及可选 Ollama `/api/chat` 兼容桥接。OpenCode 本地用量持久化并按 provider 维度的统计展示；`/v1/responses/compact` 与 `/v1/alpha/search` 因上游无合同对 OpenCode 保持显式拒绝。opencode 与 codex 同为一级 provider。通过本项目，您可以在 Cursor、Claude Code、Continue、Pi 等任何兼容上述协议的客户端中直接使用这些编程模型。
 
 只需一个 ChatGPT 账号或 OpenCode 账号（或接入第三方 API 中转站），配合本网关即可在本地搭建专属的 AI 编程助手网关。
 

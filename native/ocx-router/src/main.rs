@@ -37,8 +37,11 @@ use tokio::sync::RwLock;
 
 const DEFAULT_PORT: u16 = 8790;
 const DEFAULT_TIMEOUT_SECS: u64 = 180;
-const MAX_ATTEMPTS: usize = 3;
-const RETRY_BUDGET: Duration = Duration::from_secs(240);
+/// Node owns cross-key retries; the sidecar defaults to one attempt unless Node
+/// explicitly raises the budget via `x-ocx-max-attempts` / `OCX_MAX_ATTEMPTS`.
+const DEFAULT_MAX_ATTEMPTS: usize = 1;
+const HARD_MAX_ATTEMPTS: usize = 8;
+const DEFAULT_RETRY_BUDGET_MS: u64 = 60_000;
 const MAX_ERROR_BODY: usize = 8 * 1024;
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -66,6 +69,8 @@ struct AppState {
     roots: HashMap<String, String>,
     catalog: Arc<RwLock<Catalog>>,
     timeout: Duration,
+    max_attempts: usize,
+    retry_budget: Duration,
 }
 
 /// Wire protocol of one request.
@@ -112,6 +117,11 @@ async fn main() {
         std::env::var("OCX_UPSTREAM_ZEN").unwrap_or_else(|_| "https://opencode.ai/inference".into()),
     );
 
+    let max_attempts = env_u64("OCX_MAX_ATTEMPTS")
+        .map(|value| (value as usize).clamp(1, HARD_MAX_ATTEMPTS))
+        .unwrap_or(DEFAULT_MAX_ATTEMPTS);
+    let retry_budget_ms = env_u64("OCX_RETRY_BUDGET_MS").unwrap_or(DEFAULT_RETRY_BUDGET_MS);
+
     let state = AppState {
         client: reqwest::Client::builder()
             .timeout(Duration::from_secs(timeout_secs))
@@ -120,6 +130,8 @@ async fn main() {
         roots,
         catalog: Arc::new(RwLock::new(Catalog::default())),
         timeout: Duration::from_secs(timeout_secs),
+        max_attempts,
+        retry_budget: Duration::from_millis(retry_budget_ms),
     };
 
     let app = Router::new()
@@ -206,6 +218,9 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         "catalogVersion": catalog.version,
         "models": catalog.models.len(),
         "upstreams": state.roots.keys().cloned().collect::<Vec<_>>(),
+        "supported_wires": ["responses", "chat-completions", "messages"],
+        "max_attempts": state.max_attempts,
+        "retry_budget_ms": state.retry_budget.as_millis() as u64,
     }))
 }
 
@@ -273,11 +288,19 @@ async fn forward(state: AppState, headers: HeaderMap, body: Bytes, expected: Wir
     };
 
     let authorization = header_str(&headers, "authorization").unwrap_or("").to_string();
+    let max_attempts = header_str(&headers, "x-ocx-max-attempts")
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .map(|value| value.clamp(1, HARD_MAX_ATTEMPTS))
+        .unwrap_or(state.max_attempts);
+    let retry_budget_ms = header_str(&headers, "x-ocx-retry-budget-ms")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(state.retry_budget);
     let started = Instant::now();
     let mut last_error: Option<Response> = None;
 
-    for attempt in 0..MAX_ATTEMPTS {
-        if started.elapsed() > RETRY_BUDGET {
+    for attempt in 0..max_attempts {
+        if started.elapsed() > retry_budget_ms {
             break;
         }
         let mut request = state
@@ -306,7 +329,7 @@ async fn forward(state: AppState, headers: HeaderMap, body: Bytes, expected: Wir
                 return error_response(StatusCode::GATEWAY_TIMEOUT, "request_timeout", "upstream timed out");
             }
             Ok(Err(error)) => {
-                if attempt + 1 >= MAX_ATTEMPTS {
+                if attempt + 1 >= max_attempts {
                     return error_response(
                         StatusCode::BAD_GATEWAY,
                         "upstream_unreachable",
@@ -334,7 +357,7 @@ async fn forward(state: AppState, headers: HeaderMap, body: Bytes, expected: Wir
 
         // Only retry the classes where a retry can plausibly help.
         let retryable = matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504);
-        if !retryable || attempt + 1 >= MAX_ATTEMPTS {
+        if !retryable || attempt + 1 >= max_attempts {
             break;
         }
         let wait = retry_after

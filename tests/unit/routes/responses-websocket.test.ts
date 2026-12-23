@@ -242,11 +242,11 @@ describe("client-facing WebSocket on /v1/responses (issue #681)", () => {
     });
   });
 
-  it("rejects OpenCode without dispatching an HTTP request", async () => {
+  it("fails explicitly for OpenCode when no OpenCode Responses handler is configured instead of dropping the frame", async () => {
     const { ws } = await connectClient(port);
     const received = receiveJsonFrames(ws, 1);
     ws.send(JSON.stringify({ model: "ocgo:kimi-k2.5", input: "Hello", stream: true }));
-    expect(await received).toMatchObject([{ error: { code: "provider_unsupported_surface" } }]);
+    expect(await received).toMatchObject([{ error: { code: "model_not_found" } }]);
     expect(requestedStreams).toBe(0);
     ws.close();
   });

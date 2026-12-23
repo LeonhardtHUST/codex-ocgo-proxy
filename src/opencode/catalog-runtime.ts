@@ -40,6 +40,9 @@ export interface OpenCodeProviderSummary {
   enabled: boolean;
   priority: number;
   label?: string;
+  surfaces?: string[];
+  capabilities?: Record<string, unknown>;
+  endpoints?: Record<string, unknown>;
 }
 
 export interface OpenCodeRuntimeStatus extends OpenCodeCatalogStatus {

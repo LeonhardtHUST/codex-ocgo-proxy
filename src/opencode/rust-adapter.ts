@@ -16,6 +16,7 @@ import { OpenAIUpstream } from "../proxy/openai-upstream.js";
 import { AnthropicUpstream } from "../proxy/anthropic-upstream.js";
 import { ResponsesUpstream } from "../proxy/responses-upstream.js";
 import { OpenCodeError } from "./errors.js";
+import { normalizeReasoningEffort } from "../translation/reasoning-effort.js";
 import type { OpenCodeUpstreamId, OpenCodeWire } from "./model.js";
 
 const loopbackDispatcher = new Agent();
@@ -90,9 +91,13 @@ export class RustRouterAdapter implements UpstreamAdapter {
     const closeStream = new AbortController();
     const requestSignal = AbortSignal.any([signal, timeout, closeStream.signal]);
 
+    const normalizedEffort = req.reasoning?.effort ? normalizeReasoningEffort(req.reasoning.effort) : undefined;
+    const normalizedReq: CodexResponsesRequest = normalizedEffort && req.reasoning && normalizedEffort !== req.reasoning.effort
+      ? { ...req, reasoning: { ...req.reasoning, effort: normalizedEffort } }
+      : req;
     const payload = this.#wire === "responses"
-      ? { ...req, model: this.#options.modelId, stream: true }
-      : { ...this.#options.transform!(req), model: this.#options.modelId, stream: true };
+      ? { ...normalizedReq, model: this.#options.modelId, stream: true }
+      : { ...this.#options.transform!(normalizedReq), model: this.#options.modelId, stream: true };
 
     const headers: Record<string, string> = {
       "content-type": "application/json",

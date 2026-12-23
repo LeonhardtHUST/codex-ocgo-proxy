@@ -161,6 +161,7 @@ export function createMessagesRoutes(
     const routeMatch = upstreamRouter?.resolveMatch(req.model);
     if (routeMatch?.kind === "opencode" && !opencodeBridge) return unsupportedOpenCodeEndpoint(c);
     const allowUnauthenticated = routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter";
+    const isOpenCodeRoute = routeMatch?.kind === "opencode";
 
     // Auth check (a configured fallback upstream apikey is a valid last-resort).
     if (!allowUnauthenticated && !accountPool.isAuthenticated() && !fallbackUpstream?.isConfigured()) {
@@ -176,14 +177,15 @@ export function createMessagesRoutes(
     );
 
     const defaultTools = resolveDefaultTools(c, {
-      allowUnauthenticated,
+      allowUnauthenticated: allowUnauthenticated || isOpenCodeRoute,
       fallbackDefaultTools: ["web_search"],
     });
 
     const requestId = c.get("requestId") ?? randomUUID().slice(0, 8);
+    c.set("requestId", requestId);
     const codexRequest = translateAnthropicToCodexRequest(req, undefined, {
       injectHostedWebSearch: false,
-      mapClaudeCodeWebSearch: !allowUnauthenticated && clientConversationId !== null,
+      mapClaudeCodeWebSearch: !isOpenCodeRoute && !allowUnauthenticated && clientConversationId !== null,
       requestId,
     });
     if (!allowUnauthenticated) {

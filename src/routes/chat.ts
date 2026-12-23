@@ -155,7 +155,7 @@ export function createChatRoutes(
     }
 
     const defaultTools = resolveDefaultTools(c, {
-      allowUnauthenticated: routeMatch.kind === "api-key" || routeMatch.kind === "adapter",
+      allowUnauthenticated: routeMatch.kind === "api-key" || routeMatch.kind === "adapter" || routeMatch.kind === "opencode",
     });
 
     const { codexRequest, tupleSchema } = translateToCodexRequest(req);
@@ -184,6 +184,7 @@ export function createChatRoutes(
     };
 
     const requestId = c.get("requestId") ?? randomUUID().slice(0, 8);
+    c.set("requestId", requestId);
     enqueueLogEntry({
       requestId,
       direction: "ingress",

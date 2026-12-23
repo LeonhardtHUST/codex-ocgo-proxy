@@ -102,6 +102,14 @@ export class OpenCodeUpstream implements UpstreamAdapter {
       tool_choice: req.tool_choice,
       parallel_tool_calls: req.parallel_tool_calls,
       text: req.text,
+      max_output_tokens: req.max_output_tokens,
+      temperature: req.temperature,
+      top_p: req.top_p,
+      include: req.include,
+      service_tier: req.service_tier,
+      truncation: req.truncation,
+      safety_identifier: req.safety_identifier,
+      metadata: req.metadata,
       // opencode rejects efforts above `xhigh`; degrade instead of forwarding a 400 trigger.
       reasoning: req.reasoning
         ? { ...req.reasoning, effort: normalizeReasoningEffort(req.reasoning.effort) }

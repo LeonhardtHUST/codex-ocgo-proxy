@@ -169,6 +169,20 @@ export function createResponsesRoutes(
 
     if (routeMatch.kind === "opencode") {
       if (c.req.path.endsWith("/review")) return unsupportedOpenCodeEndpoint(c);
+      const requestId = c.get("requestId") ?? randomUUID().slice(0, 8);
+      c.set("requestId", requestId);
+      enqueueLogEntry({
+        requestId,
+        direction: "ingress",
+        method: c.req.method,
+        path: c.req.path,
+        model: rawModel,
+        stream: body.stream === true,
+        request: summarizeRequestForLog("responses", body, {
+          ip: getRealClientIp(c, getConfig()?.server?.trust_proxy ?? false),
+          headers: Object.fromEntries(c.req.raw.headers.entries()),
+        }),
+      });
       return handleWithFallback(c, body, routeMatch, openCode ? { ...openCode, ...(fallbackUpstream ? { fallbackUpstream } : {}) } : undefined);
     }
 
@@ -353,6 +367,7 @@ export function createResponsesRoutes(
     };
 
     const requestId = c.get("requestId") ?? randomUUID().slice(0, 8);
+    c.set("requestId", requestId);
     enqueueLogEntry({
       requestId,
       direction: "ingress",
@@ -423,6 +438,7 @@ export function createResponsesRoutes(
     if (authErr) return authErr;
 
     const requestId = c.get("requestId") ?? randomUUID().slice(0, 8);
+    c.set("requestId", requestId);
     enqueueLogEntry({
       requestId,
       direction: "ingress",

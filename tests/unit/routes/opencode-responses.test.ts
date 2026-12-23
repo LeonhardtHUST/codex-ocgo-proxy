@@ -14,6 +14,7 @@ import { createEmbeddingsRoutes } from "@src/routes/embeddings.js";
 import { createGeminiRoutes } from "@src/routes/gemini.js";
 import { createImagesRoutes } from "@src/routes/images.js";
 import { createMessagesRoutes } from "@src/routes/messages.js";
+import { logStore } from "@src/logs/store.js";
 
 vi.mock("@src/config.js", () => ({ getConfig: () => ({ server: { proxy_api_key: "fake-master" } }) }));
 const { codex, direct } = vi.hoisted(() => ({ codex: vi.fn(), direct: vi.fn() }));
@@ -142,6 +143,70 @@ describe("OpenCode Responses via the app route and real loopback transport", () 
     expect(received.map(({ headers }) => (headers as { authorization: string }).authorization))
       .toEqual([key, secondKey, key, secondKey].map((bearer) => `Bearer ${bearer}`));
     expect(received.every(({ raw }) => !raw.includes("same-session"))).toBe(true);
+  });
+
+  it("forwards standard Responses controls and normalizes reasoning effort", async () => {
+    const response = await send({
+      stream: false,
+      instructions: "be brief",
+      tools: [{ type: "function", name: "lookup", parameters: { type: "object" } }],
+      tool_choice: { type: "function", name: "lookup" },
+      parallel_tool_calls: false,
+      reasoning: { effort: "max", summary: "auto" },
+      text: { format: { type: "json_object" } },
+      max_output_tokens: 123.9,
+      temperature: 0.4,
+      top_p: 0.9,
+      include: ["reasoning.encrypted_content"],
+      service_tier: "fast",
+      truncation: "auto",
+      safety_identifier: "sid-1",
+      metadata: { user: "u1", nested: { x: 1 } },
+      client_metadata: { authorization: "must-not-leak" },
+    });
+    expect(response.status).toBe(200);
+    await response.json();
+    const body = JSON.parse(received[0].raw) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      model: "opencode-go/kimi-k2.5",
+      stream: true,
+      store: false,
+      instructions: "be brief",
+      tool_choice: { type: "function", name: "lookup" },
+      parallel_tool_calls: false,
+      reasoning: { effort: "xhigh", summary: "auto" },
+      text: { format: { type: "json_object" } },
+      max_output_tokens: 123,
+      temperature: 0.4,
+      top_p: 0.9,
+      include: ["reasoning.encrypted_content"],
+      service_tier: "fast",
+      truncation: "auto",
+      safety_identifier: "sid-1",
+      metadata: { user: "u1" },
+    });
+    expect(body).not.toHaveProperty("client_metadata");
+    expect(received[0].raw).not.toContain("must-not-leak");
+  });
+
+  it("writes sanitized ingress and egress log records with usage", async () => {
+    logStore.clear();
+    const response = await send({ stream: true });
+    expect(response.status).toBe(200);
+    await response.text();
+    const records = logStore.list({ limit: 100 }).records;
+    const ingress = records.find((record) => record.direction === "ingress");
+    const egress = records.find((record) => record.direction === "egress");
+    expect(ingress).toMatchObject({ direction: "ingress", model, stream: true, status: 200 });
+    expect(egress).toMatchObject({
+      direction: "egress",
+      path: "/v1/responses",
+      provider: "opencode-sidecar",
+      model,
+      status: 200,
+      usage: { input_tokens: 5, output_tokens: 3 },
+    });
+    expect(JSON.stringify(records)).not.toContain(key);
   });
 
   it("collects JSON when stream is not requested", async () => {

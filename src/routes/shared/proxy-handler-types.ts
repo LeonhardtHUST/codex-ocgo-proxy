@@ -120,4 +120,10 @@ export interface HandleDirectRequestOptions {
   fmt: FormatAdapter;
   account?: string | null;
   onUsage?: (usage: UsageInfo) => void;
+  /**
+   * Re-throw pre-response upstream failures instead of formatting them here.
+   * Used by the OpenCode bridge so it can report credential health and retry
+   * a structured rejection on another key. Egress logging still happens.
+   */
+  rethrowUpstreamErrors?: boolean;
 }

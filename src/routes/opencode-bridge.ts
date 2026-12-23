@@ -13,14 +13,15 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { OpenCodeLease, OpenCodePool, OpenCodeSession } from "../auth/opencode-pool.js";
+import type { OpenCodeOutcome, OpenCodeTokens } from "../auth/opencode-usage.js";
 import type { AppConfig } from "../config-schema.js";
 import type { CodexResponsesRequest } from "../proxy/codex-types.js";
 import { OpenCodeUpstream } from "../proxy/opencode-sidecar-upstream.js";
 import { X_OPENCODE_SESSION_HEADER } from "../proxy/opencode-headers.js";
 import type { UpstreamAdapter } from "../proxy/upstream-adapter.js";
-import { normalizeReasoningEffort } from "../translation/reasoning-effort.js";
 import type { OpenCodeConfig } from "../opencode/config.js";
 import { createOpenCodeUpstream, isOpenCodeServing } from "../opencode/dispatch.js";
+import { normalizeOpenCodeError } from "../opencode/error-normalization.js";
 import type { OpenCodeTier } from "../opencode/namespace.js";
 import { stripOpenCodeNamespace } from "../opencode/namespace.js";
 import { isRecord } from "../translation/shared-utils.js";
@@ -49,19 +50,26 @@ export function resolveOpenCodeSession(c: Context, cacheKey: string | undefined)
 }
 
 /** Wrap a response body so the lease is released when it settles. */
-export function withLeaseRelease(response: Response, lease: OpenCodeLease): Response {
+export function withLeaseRelease(
+  response: Response,
+  lease: OpenCodeLease,
+  completeOnSuccess = true,
+  onFinish?: (ok: boolean) => void,
+): Response {
   const body = response.body;
   if (!body) {
-    lease.complete();
+    if (completeOnSuccess) lease.complete();
     lease.release();
+    onFinish?.(completeOnSuccess);
     return response;
   }
   let settled = false;
   const finish = (ok: boolean) => {
     if (settled) return;
     settled = true;
-    if (ok) lease.complete();
+    if (ok && completeOnSuccess) lease.complete();
     lease.release();
+    onFinish?.(ok);
   };
   const reader = body.getReader();
   const stream = new ReadableStream<Uint8Array>({
@@ -109,79 +117,134 @@ export async function handleOpenCodeDirect(options: OpenCodeDirectOptions): Prom
   const bareId = route.modelId ?? stripOpenCodeNamespace(route.resolvedModel, { legacyOpenCode: true }) ?? "";
   if (!bareId) return opencodeErrorResponse(c, 400, "ocgo_invalid_model", "Invalid OpenCode model ID");
 
+  const finishRequest = bridge.pool.beginClientRequest();
+  let requestFinished = false;
+  const finishClient = (outcome: OpenCodeOutcome) => {
+    if (requestFinished) return;
+    requestFinished = true;
+    finishRequest(outcome);
+  };
+  const fail = (status: ContentfulStatusCode, code: string, message: string): Response => {
+    finishClient(c.req.raw.signal.aborted ? "cancelled" : "failed");
+    return opencodeErrorResponse(c, status, code, message);
+  };
+
   const tier = route.tier as OpenCodeTier | undefined;
   const session = resolveOpenCodeSession(c, options.codexRequest.prompt_cache_key ?? undefined);
   const selection = bridge.pool.acquire(bareId, session);
   if (selection.kind === "busy") {
-    return opencodeErrorResponse(c, 503, "ocgo_busy", "OpenCode credentials for this model are busy");
+    return fail(503, "ocgo_busy", "OpenCode credentials for this model are busy");
   }
   if (selection.kind === "backoff") {
     c.header("Retry-After", String(selection.retryAfterSeconds));
-    return opencodeErrorResponse(c, 429, "ocgo_backoff", "OpenCode credentials for this model are temporarily unavailable");
+    return fail(429, "ocgo_backoff", "OpenCode credentials for this model are temporarily unavailable");
   }
   if (selection.kind !== "selected") {
-    return opencodeErrorResponse(c, 503, "ocgo_no_credential", "No OpenCode credential is available for this model");
+    return fail(503, "ocgo_no_credential", "No OpenCode credential is available for this model");
   }
 
-  const lease = selection.lease;
-  let upstream: UpstreamAdapter;
-  try {
-    upstream = bridge.opencode
-      ? createOpenCodeUpstream({
-          config: bridge.opencode,
-          modelId: bareId,
-          tier,
-          apiKey: lease.apiKey,
-          ...(session ? { sessionId: session.id } : {}),
-        })
-      : new OpenCodeUpstream(bridge.legacy.base_url, lease.apiKey, bridge.legacy.timeout_seconds);
-  } catch {
-    lease.release();
-    return opencodeErrorResponse(c, 502, "ocgo_request_failed", "OpenCode upstream could not be prepared");
-  }
+  let lease = selection.lease;
 
-  // opencode accepts only low|medium|high|xhigh; normalise once here so every downstream
-  // adapter (chat / messages / responses) sends a value the upstream accepts.
-  const codexRequest: typeof options.codexRequest = options.codexRequest.reasoning
-    ? {
-        ...options.codexRequest,
-        model: route.resolvedModel,
-        reasoning: {
-          ...options.codexRequest.reasoning,
-          effort: normalizeReasoningEffort(options.codexRequest.reasoning.effort),
-        },
-      }
-    : { ...options.codexRequest, model: route.resolvedModel };
+  const buildUpstream = (apiKey: string): UpstreamAdapter => bridge.opencode
+    ? createOpenCodeUpstream({
+        config: bridge.opencode,
+        modelId: bareId,
+        tier,
+        apiKey,
+        ...(session ? { sessionId: session.id } : {}),
+      })
+    : new OpenCodeUpstream(bridge.legacy.base_url, apiKey, bridge.legacy.timeout_seconds);
+
+  // The adapters normalize reasoning effort themselves; keep the caller's model
+  // reference intact and only swap the model shown to the direct handler.
+  const codexRequest: typeof options.codexRequest = { ...options.codexRequest, model: route.resolvedModel };
   const directReq: HandleDirectRequestOptions["req"] = {
     ...options.proxyReq,
     model: route.resolvedModel,
     codexRequest,
   };
 
-  try {
-    const response = await handleDirectRequest({
-      c,
-      upstream,
-      req: directReq,
-      fmt: options.fmt,
-    });
-    if (options.codexRequest.stream !== true) {
-      // A non-streaming response body was already aggregated inside handleDirectRequest, so
-      // withLeaseRelease would wait for a settle that never comes and strand the lease.
-      if (response.status < 400) lease.complete();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let upstream: UpstreamAdapter;
+    try {
+      upstream = buildUpstream(lease.apiKey);
+    } catch {
       lease.release();
-      return response;
+      return fail(502, "ocgo_request_failed", "OpenCode upstream could not be prepared");
     }
-    return withLeaseRelease(response, lease);
-  } catch (error) {
-    // Unknown transport failures carry no healthy signal for the pool; just free the key.
-    lease.release();
-    const status = (error as { status?: number }).status;
-    return opencodeErrorResponse(
-      c,
-      (typeof status === "number" && status >= 400 ? status : 502) as ContentfulStatusCode,
-      "ocgo_request_failed",
-      "OpenCode request did not complete",
-    );
+    const settle = lease.beginAttempt();
+    let usage: OpenCodeTokens | undefined;
+    try {
+      const response = await handleDirectRequest({
+        c,
+        upstream,
+        req: directReq,
+        fmt: options.fmt,
+        rethrowUpstreamErrors: true,
+        onUsage: (info) => {
+          usage = {
+            inputTokens: info.input_tokens,
+            outputTokens: info.output_tokens,
+            ...(info.cached_tokens !== undefined ? { cachedTokens: info.cached_tokens } : {}),
+          };
+        },
+      });
+      if (options.codexRequest.stream !== true) {
+        if (response.ok) {
+          lease.complete();
+          settle("succeeded", usage);
+          finishClient("succeeded");
+        } else {
+          settle("failed");
+          finishClient("failed");
+        }
+        lease.release();
+        return response;
+      }
+      return withLeaseRelease(response, lease, response.ok, (ok) => {
+        const outcome: OpenCodeOutcome = ok
+          ? "succeeded"
+          : c.req.raw.signal.aborted ? "cancelled" : "failed";
+        settle(outcome, usage);
+        finishClient(outcome);
+      });
+    } catch (error) {
+      settle(c.req.raw.signal.aborted ? "cancelled" : "failed");
+      const info = normalizeOpenCodeError(error);
+      if (info && !c.req.raw.signal.aborted) {
+        lease.reportFailure(info.failure, info.retryAfterSeconds);
+      }
+      const canRetry = attempt === 0 && info?.retryable && !c.req.raw.signal.aborted;
+      const requireIndependentGroup = info?.requireIndependentGroup ?? false;
+      if (canRetry && (!requireIndependentGroup || lease.quotaGroup)) {
+        const previous = lease;
+        previous.release();
+        const replacement = bridge.pool.acquire(bareId, session, { previous, requireIndependentGroup });
+        if (replacement.kind === "selected") {
+          lease = replacement.lease;
+          continue;
+        }
+      }
+      lease.release();
+      if (c.req.raw.signal.aborted) {
+        return fail(499 as ContentfulStatusCode, "ocgo_cancelled", "OpenCode request cancelled");
+      }
+      if (info) {
+        if (info.retryAfterSeconds !== undefined) c.header("Retry-After", String(info.retryAfterSeconds));
+        return fail(
+          info.status as ContentfulStatusCode,
+          info.code,
+          info.message,
+        );
+      }
+      const status = (error as { status?: number }).status;
+      return fail(
+        (typeof status === "number" && status >= 400 ? status : 502) as ContentfulStatusCode,
+        "ocgo_request_failed",
+        "OpenCode request did not complete",
+      );
+    }
   }
+  lease.release();
+  return fail(502, "ocgo_request_failed", "OpenCode request did not complete");
 }

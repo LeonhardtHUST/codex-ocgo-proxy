@@ -77,6 +77,9 @@ export function buildResponsesUpstreamBody(
   };
   if (req.instructions != null) body.instructions = req.instructions;
   if (req.reasoning !== undefined) body.reasoning = req.reasoning;
+  if (req.max_output_tokens !== undefined) body.max_output_tokens = req.max_output_tokens;
+  if (req.temperature !== undefined) body.temperature = req.temperature;
+  if (req.top_p !== undefined) body.top_p = req.top_p;
   if (req.tools !== undefined) body.tools = req.tools;
   if (req.tool_choice !== undefined) body.tool_choice = req.tool_choice;
   if (req.parallel_tool_calls !== undefined) body.parallel_tool_calls = req.parallel_tool_calls;

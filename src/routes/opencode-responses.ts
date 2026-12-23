@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -6,14 +7,18 @@ import { readOpenCodeTokens, type OpenCodeOutcome, type OpenCodeTokens } from ".
 import { X_OPENCODE_SESSION_HEADER } from "../proxy/opencode-headers.js";
 import type { AppConfig } from "../config-schema.js";
 import type { CodexResponsesRequest } from "../proxy/codex-types.js";
-import { hasUnsupportedOpenCodeInput, OpenCodeError, OpenCodeUpstream } from "../proxy/opencode-sidecar-upstream.js";
+import { hasUnsupportedOpenCodeInput, OpenCodeUpstream } from "../proxy/opencode-sidecar-upstream.js";
 import type { UpstreamAdapter } from "../proxy/upstream-adapter.js";
 import type { OpenCodeConfig } from "../opencode/config.js";
 import type { OpenCodeTier } from "../opencode/namespace.js";
 import { createOpenCodeUpstream, isOpenCodeServing, resolveTimeoutSeconds } from "../opencode/dispatch.js";
-import { isRecord } from "../translation/shared-utils.js";
+import { isRecord, prepareSchema } from "../translation/shared-utils.js";
 import { collectPassthrough, extractResponseUsage } from "./responses-passthrough.js";
 import { recordClientKeyUsage } from "./shared/proxy-handler-utils.js";
+import { sanitizeClientMetadata } from "../proxy/openai-subagent.js";
+import { normalizeOpenCodeError } from "../opencode/error-normalization.js";
+import { enqueueLogEntry, updateLogEntry } from "../logs/entry.js";
+import { calculateLogMetrics } from "../logs/metrics.js";
 
 export interface OpenCodeResponsesOptions {
   config: AppConfig["ocgo"];
@@ -48,6 +53,100 @@ export function unsupportedOpenCodeEndpoint(c: Context): Response {
   return opencodeErrorResponse(c, 400, "ocgo_unsupported_endpoint", "OpenCode supports the Responses generation endpoint only");
 }
 
+const MAX_RESPONSE_METADATA_ENTRIES = 16;
+const MAX_RESPONSE_METADATA_KEY_LENGTH = 64;
+const MAX_RESPONSE_METADATA_VALUE_LENGTH = 512;
+const MAX_SAFETY_IDENTIFIER_LENGTH = 512;
+
+function sanitizeResponseMetadata(value: unknown): Record<string, string> | undefined {
+  const entries = Object.entries(sanitizeClientMetadata(value))
+    .slice(0, MAX_RESPONSE_METADATA_ENTRIES)
+    .map(([key, raw]) => [
+      key.slice(0, MAX_RESPONSE_METADATA_KEY_LENGTH),
+      raw.slice(0, MAX_RESPONSE_METADATA_VALUE_LENGTH),
+    ] as const);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+function buildOpenCodeResponsesRequest(
+  route: { resolvedModel: string },
+  body: Record<string, unknown>,
+): CodexResponsesRequest {
+  const request: CodexResponsesRequest = {
+    model: route.resolvedModel,
+    input: typeof body.input === "string"
+      ? [{ role: "user", content: [{ type: "input_text", text: body.input }] }]
+      : body.input as CodexResponsesRequest["input"],
+    stream: true,
+    store: typeof body.store === "boolean" ? body.store : false,
+  };
+  if (typeof body.instructions === "string") request.instructions = body.instructions;
+  if (Array.isArray(body.tools)) request.tools = body.tools;
+  if (typeof body.parallel_tool_calls === "boolean") request.parallel_tool_calls = body.parallel_tool_calls;
+  if (typeof body.tool_choice === "string") request.tool_choice = body.tool_choice;
+  else if (isRecord(body.tool_choice) && typeof body.tool_choice.type === "string") {
+    request.tool_choice = {
+      type: body.tool_choice.type,
+      ...(typeof body.tool_choice.name === "string" ? { name: body.tool_choice.name } : {}),
+    };
+  }
+  if (isRecord(body.reasoning)) {
+    const effort = typeof body.reasoning.effort === "string" ? body.reasoning.effort : undefined;
+    const summary = typeof body.reasoning.summary === "string" ? body.reasoning.summary : undefined;
+    if (effort || summary) {
+      request.reasoning = {
+        ...(summary ? { summary } : {}),
+        ...(effort ? { effort } : {}),
+      };
+    }
+  }
+  if (typeof body.service_tier === "string" && body.service_tier.trim()) {
+    request.service_tier = body.service_tier.trim();
+  }
+  if (typeof body.prompt_cache_key === "string" && body.prompt_cache_key.trim()) {
+    request.prompt_cache_key = body.prompt_cache_key.trim();
+  }
+  if (body.truncation === "auto" || body.truncation === "disabled") {
+    request.truncation = body.truncation;
+  }
+  if (typeof body.safety_identifier === "string" && body.safety_identifier.trim()) {
+    request.safety_identifier = body.safety_identifier.trim().slice(0, MAX_SAFETY_IDENTIFIER_LENGTH);
+  }
+  const metadata = sanitizeResponseMetadata(body.metadata);
+  if (metadata) request.metadata = metadata;
+  if (isRecord(body.client_metadata)) {
+    const clientMetadata = sanitizeClientMetadata(body.client_metadata);
+    if (Object.keys(clientMetadata).length > 0) request.client_metadata = clientMetadata;
+  }
+  if (Array.isArray(body.include) && body.include.every((value) => typeof value === "string")) {
+    request.include = body.include as string[];
+  }
+  if (typeof body.max_output_tokens === "number" && Number.isFinite(body.max_output_tokens) && body.max_output_tokens > 0) {
+    request.max_output_tokens = Math.trunc(body.max_output_tokens);
+  }
+  if (typeof body.temperature === "number" && Number.isFinite(body.temperature)) {
+    request.temperature = body.temperature;
+  }
+  if (typeof body.top_p === "number" && Number.isFinite(body.top_p)) {
+    request.top_p = body.top_p;
+  }
+  if (isRecord(body.text) && isRecord(body.text.format) && typeof body.text.format.type === "string") {
+    let formatSchema: Record<string, unknown> | undefined;
+    if (isRecord(body.text.format.schema)) {
+      formatSchema = prepareSchema(body.text.format.schema).schema;
+    }
+    request.text = {
+      format: {
+        type: body.text.format.type as "text" | "json_object" | "json_schema",
+        ...(typeof body.text.format.name === "string" ? { name: body.text.format.name } : {}),
+        ...(formatSchema ? { schema: formatSchema } : {}),
+        ...(typeof body.text.format.strict === "boolean" ? { strict: body.text.format.strict } : {}),
+      },
+    };
+  }
+  return request;
+}
+
 export async function handleOpenCodeResponses(
   c: Context,
   body: Record<string, unknown>,
@@ -75,25 +174,32 @@ export async function handleOpenCodeResponses(
     opencode: options.opencode,
     legacyTimeoutSeconds: options.config.timeout_seconds,
   });
-
-  const request: CodexResponsesRequest = {
-    model: route.resolvedModel,
-    input: typeof body.input === "string"
-      ? [{ role: "user", content: [{ type: "input_text", text: body.input }] }]
-      : body.input as CodexResponsesRequest["input"],
-    stream: true,
-    store: false,
+  const requestId = c.get("requestId") ?? randomUUID().slice(0, 8);
+  const startMs = Date.now();
+  const streamRequested = body.stream === true;
+  let egressLogged = false;
+  const logEgress = (provider: string, status: number, path: string, extra: Record<string, unknown> = {}) => {
+    egressLogged = true;
+    enqueueLogEntry({
+      requestId,
+      direction: "egress",
+      method: "POST",
+      path,
+      model: route.resolvedModel,
+      provider,
+      status,
+      latencyMs: Date.now() - startMs,
+      stream: streamRequested,
+      request: { model: route.resolvedModel, stream: streamRequested },
+      ...extra,
+    });
   };
-  if (typeof body.instructions === "string") request.instructions = body.instructions;
-  if (Array.isArray(body.tools)) request.tools = body.tools;
-  if (typeof body.parallel_tool_calls === "boolean") request.parallel_tool_calls = body.parallel_tool_calls;
-  if (typeof body.tool_choice === "string") request.tool_choice = body.tool_choice;
-  else if (isRecord(body.tool_choice) && typeof body.tool_choice.type === "string") {
-    request.tool_choice = {
-      type: body.tool_choice.type,
-      ...(typeof body.tool_choice.name === "string" ? { name: body.tool_choice.name } : {}),
-    };
-  }
+  const finalizeLog = (status: number, extra: Record<string, unknown> = {}) => {
+    const durationMs = Date.now() - startMs;
+    updateLogEntry(requestId, { status, latencyMs: durationMs, durationMs, ...extra });
+  };
+
+  const request = buildOpenCodeResponsesRequest(route, body);
 
   const abort = new AbortController();
   const deadline = AbortSignal.timeout(timeoutSeconds * 1000);
@@ -132,7 +238,8 @@ export async function handleOpenCodeResponses(
         return { upstream, response };
       } catch (error) {
         finishAttempt?.(clientSignal.aborted ? "cancelled" : "failed");
-        if (error instanceof OpenCodeError && !signal.aborted) attempt.reportFailure(error.failure, error.retryAfterSeconds);
+        const info = normalizeOpenCodeError(error);
+        if (info && !signal.aborted) attempt.reportFailure(info.failure, info.retryAfterSeconds);
         throw error;
       }
     };
@@ -142,10 +249,10 @@ export async function handleOpenCodeResponses(
     try {
       result = await send(lease);
     } catch (error) {
-      if (signal.aborted || !(error instanceof OpenCodeError)) throw error;
-      const { failure } = error;
-      const requireIndependentGroup = failure === "quota_group_exhausted";
-      if (requireIndependentGroup ? !lease.quotaGroup : !["invalid_key", "model_denied", "key_rate_limit"].includes(failure)) throw error;
+      const info = normalizeOpenCodeError(error);
+      if (signal.aborted || !info?.retryable) throw error;
+      const requireIndependentGroup = info.requireIndependentGroup;
+      if (requireIndependentGroup && !lease.quotaGroup) throw error;
       const previous = lease;
       previous.release();
       const replacement = options.pool.acquire(modelId, session, { previous, requireIndependentGroup });
@@ -155,6 +262,7 @@ export async function handleOpenCodeResponses(
     }
     const { upstream, response } = result;
     const activeLease = lease;
+    logEgress(upstream.tag, response.status, upstream.logPath ?? "/v1/responses");
     if (body.stream !== true) {
       const result = await collectPassthrough(upstream, response, route.resolvedModel);
       signal.throwIfAborted();
@@ -162,11 +270,17 @@ export async function handleOpenCodeResponses(
       finishAttempt?.("succeeded", readOpenCodeTokens(result.response));
       activeLease.complete();
       recordClientKeyUsage(c, route.resolvedModel, result.usage);
+      const metrics = calculateLogMetrics({
+        startMs, endMs: Date.now(), model: route.resolvedModel, usage: result.usage, isStreaming: false,
+      });
+      c.set("metrics", metrics);
+      finalizeLog(response.status, { usage: result.usage, metrics });
       return c.json(result.response);
     }
     c.header("Content-Type", "text/event-stream");
     c.header("Cache-Control", "no-cache");
     c.header("X-Accel-Buffering", "no");
+    let streamUsage: ReturnType<typeof extractResponseUsage> | undefined;
     const streamed = stream(c, async (writer) => {
       // Mark streaming only once the callback actually runs: if the client disappears
       // before that, the outer finally must still release the lease.
@@ -185,7 +299,8 @@ export async function handleOpenCodeResponses(
             succeeded = true;
             finishAttempt?.("succeeded", readOpenCodeTokens(isRecord(data) ? data.response : undefined));
             const usage = isRecord(data) && isRecord(data.response) ? data.response.usage : undefined;
-            recordClientKeyUsage(c, route.resolvedModel, isRecord(usage) ? extractResponseUsage(usage) : undefined);
+            streamUsage = isRecord(usage) ? extractResponseUsage(usage) : undefined;
+            recordClientKeyUsage(c, route.resolvedModel, streamUsage);
           }
           await writer.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);
         }
@@ -198,17 +313,42 @@ export async function handleOpenCodeResponses(
         finish();
         abort.abort();
         activeLease.release();
+        const metrics = calculateLogMetrics({
+          startMs, endMs: Date.now(), model: route.resolvedModel, usage: streamUsage, isStreaming: true,
+        });
+        c.set("metrics", metrics);
+        finalizeLog(succeeded ? response.status : clientSignal.aborted ? 499 : 502, {
+          ...(streamUsage ? { usage: streamUsage } : {}),
+          ...(succeeded ? {} : { error: clientSignal.aborted ? "OpenCode request cancelled" : "OpenCode stream did not complete" }),
+          metrics,
+        });
       }
     });
     return streamed;
   } catch (error) {
-    if (clientSignal.aborted) return opencodeErrorResponse(c, 499 as ContentfulStatusCode, "ocgo_cancelled", "OpenCode request cancelled");
-    if (deadline.aborted) return opencodeErrorResponse(c, 504, "ocgo_timeout", "OpenCode request timed out");
-    if (error instanceof OpenCodeError) {
-      if (error.retryAfterSeconds !== undefined) c.header("Retry-After", String(error.retryAfterSeconds));
-      return opencodeErrorResponse(c, error.status as ContentfulStatusCode, error.code, error.message);
+    if (clientSignal.aborted) {
+      const message = "OpenCode request cancelled";
+      if (!egressLogged) logEgress("opencode", 499, "/v1/responses", { error: message });
+      finalizeLog(499, { error: message });
+      return opencodeErrorResponse(c, 499 as ContentfulStatusCode, "ocgo_cancelled", message);
     }
-    return opencodeErrorResponse(c, 502, "ocgo_request_failed", "OpenCode request did not complete");
+    if (deadline.aborted) {
+      const message = "OpenCode request timed out";
+      if (!egressLogged) logEgress("opencode", 504, "/v1/responses", { error: message });
+      finalizeLog(504, { error: message });
+      return opencodeErrorResponse(c, 504, "ocgo_timeout", message);
+    }
+    const info = normalizeOpenCodeError(error);
+    if (info) {
+      if (info.retryAfterSeconds !== undefined) c.header("Retry-After", String(info.retryAfterSeconds));
+      if (!egressLogged) logEgress("opencode", info.status, "/v1/responses", { error: info.message });
+      finalizeLog(info.status, { error: info.message });
+      return opencodeErrorResponse(c, info.status as ContentfulStatusCode, info.code, info.message);
+    }
+    const message = "OpenCode request did not complete";
+    if (!egressLogged) logEgress("opencode", 502, "/v1/responses", { error: message });
+    finalizeLog(502, { error: message });
+    return opencodeErrorResponse(c, 502, "ocgo_request_failed", message);
   } finally {
     if (!streaming) {
       finish();

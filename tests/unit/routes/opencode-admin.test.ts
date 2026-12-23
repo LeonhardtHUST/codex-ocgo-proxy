@@ -9,6 +9,7 @@ import { createSession, _resetForTest } from "@src/auth/dashboard-session.js";
 import { OpenCodeKeyStore } from "@src/auth/opencode-key-store.js";
 import { OpenCodePool } from "@src/auth/opencode-pool.js";
 import { createOpenCodeAdminRoutes } from "@src/routes/admin/opencode.js";
+import { OpenCodeConfigSchema } from "@src/opencode/config.js";
 
 vi.mock("@src/config.js", () => ({ getConfig: () => ({ session: { ttl_minutes: 5 } }) }));
 
@@ -23,9 +24,15 @@ describe("OpenCode administrator endpoints", () => {
   let store: OpenCodeKeyStore;
   let config: { enabled: boolean; base_url: string; timeout_seconds: number };
 
-  function mount() {
+  function mount(opencode?: ReturnType<typeof OpenCodeConfigSchema.parse>) {
     store = new OpenCodeKeyStore(join(dir, "ocgo-keys.json"));
-    app = createOpenCodeAdminRoutes({ config, store, pool: new OpenCodePool(store), getMasterKey: () => "fake-app-master" });
+    app = createOpenCodeAdminRoutes({
+      config,
+      ...(opencode ? { opencode } : {}),
+      store,
+      pool: new OpenCodePool(store),
+      getMasterKey: () => "fake-app-master",
+    });
   }
 
   beforeEach(async () => {
@@ -40,6 +47,7 @@ describe("OpenCode administrator endpoints", () => {
       await new Promise<void>((resolve) => { active.close(() => resolve()); active.closeAllConnections(); });
     }
     _resetForTest();
+    vi.unstubAllGlobals();
     if (dir) await rm(dir, { recursive: true, force: true });
   });
 
@@ -97,6 +105,34 @@ describe("OpenCode administrator endpoints", () => {
     expect(await invalid.text()).not.toContain(input.apiKey);
     expect((await request("POST", "", { ...input, name: "x".repeat(34_000) })).status).toBe(413);
     expect(store.readCredentials()).toEqual([]);
+  });
+
+  it("verifies through the direct OpenCode adapter when the new config section is present", async () => {
+    const opencode = OpenCodeConfigSchema.parse({
+      upstreams: { zen: { base_url: "https://zen.example.test" } },
+    });
+    mount(opencode);
+    const id = await add({ ...input, models: ["gpt-5"] });
+    const calls: { url: string; authorization: string | null; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url: String(input),
+        authorization: headers.get("authorization"),
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      });
+      return new Response(
+        'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    }));
+    const response = await request("POST", `/${id}/verify`, { model: "opencode-zen:gpt-5" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://zen.example.test/openai/v1/responses");
+    expect(calls[0].authorization).toBe(`Bearer ${input.apiKey}`);
+    expect(calls[0].body).toMatchObject({ model: "gpt-5", stream: true, store: false });
   });
 
   it("verifies only the selected stored Key through one real loopback request", async () => {

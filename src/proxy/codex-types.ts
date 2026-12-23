@@ -17,6 +17,12 @@ export interface CodexResponsesRequest {
   store: boolean;
   /** Optional: reasoning effort + summary mode */
   reasoning?: { effort?: string; summary?: string };
+  /** Optional: maximum number of output tokens (forwarded to Responses upstreams). */
+  max_output_tokens?: number;
+  /** Optional: sampling temperature (forwarded to Responses upstreams). */
+  temperature?: number;
+  /** Optional: nucleus sampling threshold (forwarded to Responses upstreams). */
+  top_p?: number;
   /** Optional: service tier ("fast" / "flex") */
   service_tier?: string | null;
   /** Optional: public Responses `truncation` control. Not serialized to the

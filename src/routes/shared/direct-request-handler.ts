@@ -222,6 +222,7 @@ export async function handleDirectRequest(options: HandleDirectRequestOptions): 
         upstreamBody: err instanceof CodexApiError ? truncateBody(err.body) : undefined,
       },
     });
+    if (options.rethrowUpstreamErrors) throw err;
     if (err instanceof CodexApiError) {
       const code = toErrorStatus(err.status) as StatusCode;
       c.status(code);

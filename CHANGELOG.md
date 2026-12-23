@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+> 暂无已记录的变更。
+
+## [v2.1.x](https://github.com/icebear0828/codex-proxy/releases?q=2.1) - 2026-09-01 至今
+
 - **收尾与 CI 加固**：Windows `ci-quality` 增加 `ocx-router.exe` 构建与 `packages/electron/native/ocx-router` 产物校验，
   并在 Windows runner 上运行 Rust 协议/回环合同；`check-promote-ci.sh` 移除对 `jq` 的依赖；修复 Windows 路径工具、
   autostart 平台注入、loopback 代理环境隔离等导致全量测试在 Linux/代理环境下失败的测试适配问题。
@@ -45,8 +49,6 @@
   `opencode_upstream_unavailable` 等 canonical code 可被正确归一化，`MissingSessionID` 归为
   `unsupported_capability`），请求统一注入 `x-opencode-client` / `User-Agent` 并支持 `x-ocx-project`；
   协议契约测试增加两侧归一化失败类一致的断言，并补充真实二进制 5xx→502 合同测试。
-
-## [v2.1.x](https://github.com/icebear0828/codex-proxy/releases?q=2.1) - 2026-09-01 至今
 
 ### Added
 

@@ -6,7 +6,7 @@
  */
 
 import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
-import { isOpenCodeProviderRoute, isUnsupportedProviderSurface } from "../opencode/providers.js";
+import { isUnsupportedProviderSurface, providerDescriptorForRoute, providerIdForRoute } from "../opencode/providers.js";
 import { handleOpenCodeJson, type OpenCodeBridge } from "./opencode-bridge.js";
 import { opencodeErrorResponse } from "./opencode-responses.js";
 import { getOpenCodeCatalog } from "../opencode/catalog-runtime.js";
@@ -134,15 +134,16 @@ export function createEmbeddingsRoutes(
     }
 
     const routeMatch = upstreamRouter?.resolveMatch(parsed.data.model);
-    if (routeMatch?.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, "embeddings")) {
-      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "embeddings");
+    const descriptor = providerDescriptorForRoute(routeMatch);
+    if (isUnsupportedProviderSurface(descriptor, "embeddings")) {
+      return providerUnsupportedSurfaceResponse(c, providerIdForRoute(routeMatch), "embeddings");
     }
-    if (routeMatch?.kind === "provider" && isOpenCodeProviderRoute(routeMatch)) {
+    if (routeMatch?.kind === "provider" && descriptor?.kind === "opencode") {
       const bareId = routeMatch.modelId ?? stripOpenCodeNamespace(parsed.data.model, { legacyOpenCode: true }) ?? parsed.data.model;
       const tier = routeMatch.tier as OpenCodeTier | undefined;
       const entry = resolveEntryForTier(getOpenCodeCatalog(), tier, bareId);
       if (!entrySupportsSurface(entry, "embeddings")) {
-        return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "embeddings", parsed.data.model);
+        return providerUnsupportedSurfaceResponse(c, providerIdForRoute(routeMatch), "embeddings", parsed.data.model);
       }
       if (!opencodeBridge) {
         return opencodeErrorResponse(c, 503, "ocgo_unavailable", "OpenCode provider is not configured for embeddings");

@@ -67,6 +67,7 @@ import { enableAutostart } from "./autostart/index.js";
 import { FallbackGraphStore } from "./opencode/fallback-graph/store.js";
 import { createOpenCodeFallbackGraphRoutes } from "./routes/admin/opencode-fallback-graph.js";
 import { createOpenCodeAdminRoutes } from "./routes/admin/opencode.js";
+import { providerDescriptorForRoute, providerIdForRoute } from "./opencode/providers.js";
 import { OpenCodePool } from "./auth/opencode-pool.js";
 import { ClientKeyPool } from "./auth/client-key-pool.js";
 import { FallbackUpstreamStore } from "./auth/fallback-upstream.js";
@@ -462,9 +463,9 @@ ${bannerBorder("╚", "╝")}
     clientKeyPool,
     resolveModelProvider: (model) => {
       const match = upstreamRouter.resolveMatch(model);
-      return match.kind === "provider"
-        ? { providerId: match.providerId, ...(match.descriptor ? { descriptor: match.descriptor } : {}) }
-        : undefined;
+      const descriptor = providerDescriptorForRoute(match);
+      const providerId = providerIdForRoute(match);
+      return descriptor && providerId ? { providerId, descriptor } : undefined;
     },
   });
 

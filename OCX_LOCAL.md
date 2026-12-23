@@ -72,6 +72,16 @@ Set-Location native/ocx-router
 cargo build --release
 ```
 
+Linux 交叉构建 Windows 产物（`rustup target add x86_64-pc-windows-gnu` + `gcc-mingw-w64-x86-64`）：
+
+```bash
+cd native/ocx-router
+cargo build --release --target x86_64-pc-windows-gnu
+cp target/x86_64-pc-windows-gnu/release/ocx-router.exe ../../packages/electron/native/ocx-router/ocx-router.exe
+```
+
+桌面打包 `prepare-pack` 读取 `native/ocx-router/target/release/ocx-router.exe`；本仓已同步更新该产物。
+
 细节与镜像报错原文见 [native/ocx-router/README.md](native/ocx-router/README.md)。
 
 ## 模型选择

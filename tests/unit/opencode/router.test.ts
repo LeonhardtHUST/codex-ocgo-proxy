@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UpstreamRouter } from "@src/proxy/upstream-router.js";
 import type { UpstreamAdapter } from "@src/proxy/upstream-adapter.js";
+import { ApiKeyPool } from "@src/auth/api-key-pool.js";
+import {
+  CODEX_PROVIDER_ID,
+  providerDescriptorForRoute,
+  routeHasProviderKind,
+} from "@src/opencode/providers.js";
 
 vi.mock("@src/models/model-store.js", () => ({
   getModelAliases: () => ({}),
@@ -81,6 +87,36 @@ describe("opencode namespace in the router", () => {
     const router = makeRouter();
     const match = router.resolveMatch("codex-fallback:gpt-5.1");
     expect(match).toMatchObject({ kind: "provider", providerId: "codex-fallback", modelId: "gpt-5.1" });
+  });
+
+  it("attaches a descriptor to legacy codex/adapter/api-key matches without changing their kinds", () => {
+    const router = makeRouter();
+    const codexMatch = router.resolveMatch("gpt-5.5");
+    expect(codexMatch.kind).toBe("codex");
+    expect(codexMatch.descriptor?.id).toBe(CODEX_PROVIDER_ID);
+    expect(routeHasProviderKind(codexMatch, "codex-oauth")).toBe(true);
+
+    const adapterMatch = router.resolveMatch("openai:gpt-4o");
+    expect(adapterMatch.kind).toBe("adapter");
+    expect(providerDescriptorForRoute(adapterMatch)).toMatchObject({
+      id: "adapter:openai",
+      kind: "apikey",
+      endpoints: { responses: "/v1/responses", chat: "/v1/chat/completions" },
+    });
+
+    const pool = new ApiKeyPool({ load: () => [], save: () => {} });
+    pool.add({ provider: "openai", model: "gpt-pooled", apiKey: "pool-key" });
+    const pooled = makeRouter();
+    pooled.setApiKeyPool(pool, () => stubAdapter);
+    const apiKeyMatch = pooled.resolveMatch("gpt-pooled");
+    expect(apiKeyMatch.kind).toBe("api-key");
+    expect(apiKeyMatch.descriptor).toMatchObject({
+      kind: "apikey",
+      modelSource: "pool",
+      endpoints: { responses: "/openai/v1/responses", chat: "/openai/v1/chat/completions" },
+    });
+    expect(providerDescriptorForRoute(apiKeyMatch)?.id).toMatch(/^apikey:/);
+    expect(routeHasProviderKind(apiKeyMatch, "apikey")).toBe(true);
   });
 
   it("lists the provider descriptors for the dashboard", () => {

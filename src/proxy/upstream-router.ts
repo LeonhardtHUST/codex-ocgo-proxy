@@ -20,7 +20,11 @@ import { hasOpenCodeModelPrefix, isOpenCodeModelId, OPENCODE_MODEL_PREFIX } from
 import { parseOpenCodeModelRef, tierToProviderId, type OpenCodeTier } from "../opencode/namespace.js";
 import {
   CODEX_FALLBACK_PROVIDER_ID,
+  CODEX_PROVIDER_ID,
   createDefaultProviderRegistry,
+  descriptorForAdapterTag,
+  descriptorForApiKeyEntry,
+  descriptorForProviderId,
   isOpenCodeProviderRoute,
   type ProviderDescriptor,
   type ProviderRegistry,
@@ -30,9 +34,9 @@ import {
 export type AdapterFactory = (entry: ApiKeyEntry) => UpstreamAdapter;
 
 export type UpstreamRouteMatch =
-  | { kind: "api-key"; adapter: UpstreamAdapter; entry: ApiKeyEntry; resolvedModel?: string }
-  | { kind: "adapter"; adapter: UpstreamAdapter; resolvedModel?: string }
-  | { kind: "codex"; adapter?: UpstreamAdapter; resolvedModel?: string }
+  | { kind: "api-key"; adapter: UpstreamAdapter; entry: ApiKeyEntry; resolvedModel?: string; descriptor?: ProviderDescriptor }
+  | { kind: "adapter"; adapter: UpstreamAdapter; resolvedModel?: string; descriptor?: ProviderDescriptor }
+  | { kind: "codex"; adapter?: UpstreamAdapter; resolvedModel?: string; descriptor?: ProviderDescriptor }
   /**
    * First-class provider route. `providerId` names a descriptor from the registry
    * (`opencode-go` / `opencode-zen` / `opencode-zen-free` / `codex-fallback`).
@@ -199,6 +203,7 @@ export class UpstreamRouter {
             kind: "api-key",
             adapter: this.getOrCreateDynamicAdapter(entry),
             entry,
+            descriptor: descriptorForApiKeyEntry(entry),
             ...(candidate === model ? {} : { resolvedModel: candidate }),
           };
         }
@@ -210,7 +215,12 @@ export class UpstreamRouter {
     if (explicitProvider) {
       const adapter = this.adapters.get(explicitProvider.tag);
       if (adapter) {
-        return { kind: "adapter", adapter, resolvedModel: explicitProvider.bareModel };
+        return {
+          kind: "adapter",
+          adapter,
+          resolvedModel: explicitProvider.bareModel,
+          descriptor: descriptorForAdapterTag(explicitProvider.tag),
+        };
       }
     }
 
@@ -241,18 +251,30 @@ export class UpstreamRouter {
     const routedTag = this.modelRouting[model];
     if (routedTag) {
       const adapter = this.adapters.get(routedTag);
-      if (adapter) return { kind: routedTag === this.defaultTag ? "codex" : "adapter", adapter };
+      if (adapter) {
+        return routedTag === this.defaultTag
+          ? { kind: "codex", adapter, descriptor: descriptorForProviderId(CODEX_PROVIDER_ID) }
+          : { kind: "adapter", adapter, descriptor: descriptorForAdapterTag(routedTag) };
+      }
     }
 
     if (this.isKnownCodexModel(model)) {
-      return { kind: "codex" };
+      return { kind: "codex", descriptor: descriptorForProviderId(CODEX_PROVIDER_ID) };
     }
 
     if (/^claude/i.test(model) && this.adapters.has("anthropic")) {
-      return { kind: "adapter", adapter: this.adapters.get("anthropic")! };
+      return {
+        kind: "adapter",
+        adapter: this.adapters.get("anthropic")!,
+        descriptor: descriptorForAdapterTag("anthropic"),
+      };
     }
     if (/^gemini/i.test(model) && this.adapters.has("gemini")) {
-      return { kind: "adapter", adapter: this.adapters.get("gemini")! };
+      return {
+        kind: "adapter",
+        adapter: this.adapters.get("gemini")!,
+        descriptor: descriptorForAdapterTag("gemini"),
+      };
     }
 
     return { kind: "not-found" };

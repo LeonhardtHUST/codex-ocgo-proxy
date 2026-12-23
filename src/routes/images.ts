@@ -14,7 +14,7 @@
  */
 
 import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
-import { isOpenCodeProviderRoute, isUnsupportedProviderSurface } from "../opencode/providers.js";
+import { isUnsupportedProviderSurface, providerDescriptorForRoute, providerIdForRoute } from "../opencode/providers.js";
 import { handleOpenCodeJson, type OpenCodeBridge } from "./opencode-bridge.js";
 import { opencodeErrorResponse } from "./opencode-responses.js";
 import { getOpenCodeCatalog } from "../opencode/catalog-runtime.js";
@@ -310,15 +310,16 @@ export function createImagesRoutes(
     if (rawModel && upstreamRouter) {
       const routeMatch = upstreamRouter.resolveMatch(rawModel);
       if (routeMatch.kind === "provider") {
-        if (isUnsupportedProviderSurface(routeMatch.descriptor, "images")) {
-          return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "images");
+        const descriptor = providerDescriptorForRoute(routeMatch);
+        if (isUnsupportedProviderSurface(descriptor, "images")) {
+          return providerUnsupportedSurfaceResponse(c, providerIdForRoute(routeMatch), "images");
         }
-        if (isOpenCodeProviderRoute(routeMatch)) {
+        if (descriptor?.kind === "opencode") {
           const bareId = routeMatch.modelId ?? stripOpenCodeNamespace(rawModel, { legacyOpenCode: true }) ?? rawModel;
           const tier = routeMatch.tier as OpenCodeTier | undefined;
           const entry = resolveEntryForTier(getOpenCodeCatalog(), tier, bareId);
           if (!entrySupportsSurface(entry, "images")) {
-            return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "images", rawModel);
+            return providerUnsupportedSurfaceResponse(c, providerIdForRoute(routeMatch), "images", rawModel);
           }
           if (!opencodeBridge) {
             return opencodeErrorResponse(c, 503, "ocgo_unavailable", "OpenCode provider is not configured for images");

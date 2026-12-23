@@ -2,7 +2,7 @@ import { opencodeErrorResponse } from "./opencode-responses.js";
 import { handleOpenCodeDirect, type OpenCodeBridge } from "./opencode-bridge.js";
 import { handleProviderRoute } from "./provider-bridge.js";
 import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
-import { isOpenCodeProviderRoute, isUnsupportedProviderSurface } from "../opencode/providers.js";
+import { isUnsupportedProviderSurface, providerDescriptorForRoute, providerIdForRoute } from "../opencode/providers.js";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { ChatCompletionRequestSchema } from "../types/openai.js";
@@ -148,14 +148,15 @@ export function createChatRoutes(
       ? { kind: "codex" as const }
       : { kind: "not-found" as const });
 
-    if (routeMatch.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, "chat")) {
-      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "chat");
+    const descriptor = providerDescriptorForRoute(routeMatch);
+    if (isUnsupportedProviderSurface(descriptor, "chat")) {
+      return providerUnsupportedSurfaceResponse(c, providerIdForRoute(routeMatch), "chat");
     }
     if (routeMatch.kind === "not-found") {
       c.status(404);
       return c.json(formatModelNotFound(req.model));
     }
-    const isOpenCodeRoute = routeMatch.kind === "provider" && isOpenCodeProviderRoute(routeMatch);
+    const isOpenCodeRoute = descriptor?.kind === "opencode";
     // OpenCode models go through the bridge below once the request is translated;
     // a missing bridge must fail explicitly instead of falling into Codex/Custom.
     if (isOpenCodeRoute && !opencodeBridge) {
@@ -206,7 +207,7 @@ export function createChatRoutes(
       }),
     });
 
-    if (isOpenCodeRoute && opencodeBridge) {
+    if (routeMatch.kind === "provider" && descriptor?.kind === "opencode" && opencodeBridge) {
       return handleOpenCodeDirect({
         c,
         bridge: opencodeBridge,

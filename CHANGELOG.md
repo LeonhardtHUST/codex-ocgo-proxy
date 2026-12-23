@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+- **P5.1 Provider 路由收口**：`UpstreamRouter.resolveMatch()` 的 `codex` / `adapter` / `api-key` 旧 kind 保持兼容，
+  同时附带统一的 `ProviderDescriptor`（`providerDescriptorForRoute` / `providerIdForRoute` / `routeHasProviderKind`）；
+  route handlers 全部改走 `isUnsupportedProviderSurface` 描述符判能力，不再散落 provider 名称特判；
+  `provider-surfaces.test.ts` 锁定每个声明 surface 的成功 mock 合同与每个未声明 surface 的拒绝断言。
+- **P5.2 Windows 路由二进制**：使用 `x86_64-pc-windows-gnu` 重新构建 `ocx-router.exe` 并同步到
+  `packages/electron/native/ocx-router/` 与 `native/ocx-router/target/release/ocx-router.exe`（含 `supported_wires`、
+  `max_attempts`、`x-ocx-max-attempts` / `x-ocx-retry-budget-ms`）。
+
 - **OpenCode 功能对等补齐（P0–P5）**：能力矩阵收敛到 `ProviderDescriptor.capabilities.surfaces` 并在
   `/admin/opencode/status`、`/v1/opencode/catalog` 与 `/v1/models` 标注 provider/模型级能力与测试证据；
   `handleOpenCodeWithFormat` 统一 chat/messages/Gemini 的租约、换 Key、错误归一化与指标，`handleOpenCodeJson`

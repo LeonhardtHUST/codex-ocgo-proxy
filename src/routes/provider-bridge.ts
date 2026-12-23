@@ -10,7 +10,7 @@ import type { Context } from "hono";
 import type { FallbackUpstreamStore } from "../auth/fallback-upstream.js";
 import { markFallbackUsed } from "../auth/fallback-state.js";
 import { ResponsesUpstream } from "../proxy/responses-upstream.js";
-import { CODEX_FALLBACK_PROVIDER_ID } from "../opencode/providers.js";
+import { CODEX_FALLBACK_PROVIDER_ID, providerDescriptorForRoute } from "../opencode/providers.js";
 import { handleDirectRequest } from "./shared/direct-request-handler.js";
 import type { HandleDirectRequestOptions } from "./shared/proxy-handler-types.js";
 
@@ -31,7 +31,7 @@ function errorResponse(c: Context, status: number, code: string, message: string
 export async function handleProviderRoute(options: ProviderBridgeOptions): Promise<Response> {
   const { c, route, proxyReq, fmt, fallbackUpstream } = options;
 
-  if (route.providerId !== CODEX_FALLBACK_PROVIDER_ID) {
+  if (providerDescriptorForRoute(route)?.id !== CODEX_FALLBACK_PROVIDER_ID) {
     return errorResponse(c, 400, "provider_not_implemented", `Provider "${route.providerId}" cannot be selected directly yet`);
   }
 

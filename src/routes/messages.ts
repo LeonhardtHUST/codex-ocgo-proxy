@@ -7,7 +7,7 @@ import { opencodeErrorResponse } from "./opencode-responses.js";
 import { handleOpenCodeDirect, type OpenCodeBridge } from "./opencode-bridge.js";
 import { handleProviderRoute } from "./provider-bridge.js";
 import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
-import { isOpenCodeProviderRoute, isUnsupportedProviderSurface } from "../opencode/providers.js";
+import { isUnsupportedProviderSurface, providerDescriptorForRoute, providerIdForRoute } from "../opencode/providers.js";
 import { Hono, type Context } from "hono";
 import type { StatusCode } from "hono/utils/http-status";
 import { AnthropicCountTokensRequestSchema, AnthropicMessagesRequestSchema } from "../types/anthropic.js";
@@ -139,8 +139,8 @@ export function createMessagesRoutes(
     }
 
     const routeMatch = upstreamRouter?.resolveMatch(parsed.data.model);
-    if (routeMatch?.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, "messages.count_tokens")) {
-      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "messages.count_tokens");
+    if (isUnsupportedProviderSurface(providerDescriptorForRoute(routeMatch), "messages.count_tokens")) {
+      return providerUnsupportedSurfaceResponse(c, providerIdForRoute(routeMatch), "messages.count_tokens");
     }
     return c.json({ input_tokens: estimateCountTokens(parsed.data) });
   });
@@ -164,11 +164,12 @@ export function createMessagesRoutes(
     }
 
     const routeMatch = upstreamRouter?.resolveMatch(req.model);
-    if (routeMatch?.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, "messages")) {
-      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "messages");
+    const descriptor = providerDescriptorForRoute(routeMatch);
+    if (isUnsupportedProviderSurface(descriptor, "messages")) {
+      return providerUnsupportedSurfaceResponse(c, providerIdForRoute(routeMatch), "messages");
     }
     const allowUnauthenticated = routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter";
-    const isOpenCodeRoute = routeMatch?.kind === "provider" && isOpenCodeProviderRoute(routeMatch);
+    const isOpenCodeRoute = descriptor?.kind === "opencode";
     if (isOpenCodeRoute && !opencodeBridge) {
       return opencodeErrorResponse(c, 503, "ocgo_unavailable", "OpenCode provider is not configured for messages");
     }
@@ -229,7 +230,7 @@ export function createMessagesRoutes(
       }),
     });
 
-    if (isOpenCodeRoute && routeMatch?.kind === "provider" && opencodeBridge) {
+    if (descriptor?.kind === "opencode" && routeMatch?.kind === "provider" && opencodeBridge) {
       return handleOpenCodeDirect({
         c,
         bridge: opencodeBridge,

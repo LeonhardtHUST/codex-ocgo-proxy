@@ -6,7 +6,7 @@
  */
 
 import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
-import { isOpenCodeProviderRoute, isUnsupportedProviderSurface } from "../opencode/providers.js";
+import { isUnsupportedProviderSurface, providerDescriptorForRoute, providerIdForRoute } from "../opencode/providers.js";
 import { handleOpenCodeWithFormat, type OpenCodeBridge } from "./opencode-bridge.js";
 import { opencodeErrorResponse } from "./opencode-responses.js";
 import { Hono } from "hono";
@@ -206,10 +206,11 @@ export function createGeminiRoutes(
     }
 
     const providerMatch = upstreamRouter?.resolveMatch(geminiModel);
+    const providerDescriptor = providerDescriptorForRoute(providerMatch);
     const isCountTokens = action === "countTokens";
     const googleSurface = isCountTokens ? "google.count_tokens" : "google.generate";
-    if (providerMatch?.kind === "provider" && isUnsupportedProviderSurface(providerMatch.descriptor, googleSurface)) {
-      return providerUnsupportedSurfaceResponse(c, providerMatch.providerId, googleSurface);
+    if (isUnsupportedProviderSurface(providerDescriptor, googleSurface)) {
+      return providerUnsupportedSurfaceResponse(c, providerIdForRoute(providerMatch), googleSurface);
     }
 
     // countTokens is answered locally — it must never reach the upstream and
@@ -235,7 +236,7 @@ export function createGeminiRoutes(
     }
 
     const routeMatch = providerMatch;
-    const isOpenCodeRoute = routeMatch?.kind === "provider" && isOpenCodeProviderRoute(routeMatch);
+    const isOpenCodeRoute = providerDescriptor?.kind === "opencode";
     if (isOpenCodeRoute && !opencodeBridge) {
       return opencodeErrorResponse(c, 503, "ocgo_unavailable", "OpenCode provider is not configured for Gemini");
     }
@@ -294,7 +295,7 @@ export function createGeminiRoutes(
         && codexRequest.tools.some((tool) => isRecord(tool) && tool.type === "image_generation"),
     };
 
-    if (isOpenCodeRoute && routeMatch?.kind === "provider" && opencodeBridge) {
+    if (providerDescriptor?.kind === "opencode" && routeMatch?.kind === "provider" && opencodeBridge) {
       return handleOpenCodeWithFormat({
         c,
         bridge: opencodeBridge,

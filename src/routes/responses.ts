@@ -40,8 +40,9 @@ import { handleWithFallback } from "../opencode/fallback-dispatch.js";
 import { handleProviderRoute } from "./provider-bridge.js";
 import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
 import {
-  isOpenCodeProviderRoute,
   isUnsupportedProviderSurface,
+  providerDescriptorForRoute,
+  providerIdForRoute,
 } from "../opencode/providers.js";
 import { handleCompact } from "./responses-compact.js";
 import { handleCodexAuxiliaryJson } from "./codex-auxiliary.js";
@@ -172,11 +173,12 @@ export function createResponsesRoutes(
         ? { kind: "codex" as const }
         : { kind: "not-found" as const });
 
-    if (routeMatch.kind === "provider" && isOpenCodeProviderRoute(routeMatch)) {
-      const surface = c.req.path.endsWith("/review") ? "responses.review" : "responses";
-      if (isUnsupportedProviderSurface(routeMatch.descriptor, surface)) {
-        return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, surface);
-      }
+    const descriptor = providerDescriptorForRoute(routeMatch);
+    const surface = c.req.path.endsWith("/review") ? "responses.review" : "responses";
+    if (isUnsupportedProviderSurface(descriptor, surface)) {
+      return providerUnsupportedSurfaceResponse(c, providerIdForRoute(routeMatch), surface);
+    }
+    if (routeMatch.kind === "provider" && descriptor?.kind === "opencode") {
       const requestId = c.get("requestId") ?? randomUUID().slice(0, 8);
       c.set("requestId", requestId);
       enqueueLogEntry({
@@ -440,8 +442,8 @@ export function createResponsesRoutes(
     }
 
     const routeMatch = upstreamRouter?.resolveMatch(rawModel);
-    if (routeMatch?.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, "responses.compact")) {
-      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "responses.compact");
+    if (isUnsupportedProviderSurface(providerDescriptorForRoute(routeMatch), "responses.compact")) {
+      return providerUnsupportedSurfaceResponse(c, providerIdForRoute(routeMatch), "responses.compact");
     }
     const allowUnauthenticated = routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter";
     const authErr = checkAuth(c, accountPool, allowUnauthenticated);
@@ -502,8 +504,8 @@ export function createResponsesRoutes(
 
     const routeMatch = upstreamRouter?.resolveMatch(rawModel);
     const surface = path === "alpha/search" ? "responses.alpha_search" : null;
-    if (surface && routeMatch?.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, surface)) {
-      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, surface);
+    if (surface && isUnsupportedProviderSurface(providerDescriptorForRoute(routeMatch), surface)) {
+      return providerUnsupportedSurfaceResponse(c, providerIdForRoute(routeMatch), surface);
     }
     const allowUnauthenticated = routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter";
     const authErr = checkAuth(c, accountPool, allowUnauthenticated);

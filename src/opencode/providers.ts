@@ -308,6 +308,140 @@ export function isUnsupportedProviderSurface(
   return Boolean(provider?.capabilities.surfaces && !providerSupportsSurface(provider, surface));
 }
 
+/** Minimal structural view of a runtime API-key entry (avoids an import cycle). */
+export interface ApiKeyProviderLike {
+  id?: string;
+  provider?: string;
+  model?: string;
+  wire?: string;
+  enabled?: boolean;
+  capabilities?: readonly string[];
+}
+
+/** Minimal structural view of any resolved route match. */
+export interface ProviderRouteLike {
+  kind?: string;
+  providerId?: string;
+  descriptor?: ProviderDescriptor;
+  adapter?: { tag?: string };
+  entry?: ApiKeyProviderLike;
+}
+
+function runtimeDescriptor(
+  id: string,
+  options: {
+    kind: ProviderKind;
+    priority: number;
+    endpoints: Partial<Record<ProviderWire, string>>;
+    label: string;
+    images?: boolean;
+    modelSource: ProviderDescriptor["modelSource"];
+    enabled?: boolean;
+  },
+): ProviderDescriptor {
+  return {
+    id,
+    kind: options.kind,
+    enabled: options.enabled ?? true,
+    priority: options.priority,
+    endpoints: options.endpoints,
+    // Legacy runtime providers deliberately omit `surfaces`: their historical routes
+    // stay untouched while capability checks still work through `endpoints`.
+    capabilities: {
+      tools: true,
+      images: options.images ?? false,
+      reasoning: true,
+      streaming: true,
+      promptCacheKey: true,
+    },
+    modelSource: options.modelSource,
+    label: options.label,
+  };
+}
+
+/** Internal descriptor for a configured static/Custom adapter. */
+export function descriptorForAdapterTag(tag: string): ProviderDescriptor {
+  if (tag === "codex" || tag === CODEX_PROVIDER_ID) return CODEX_OFFICIAL_PROVIDER;
+  const endpoints: Partial<Record<ProviderWire, string>> =
+    tag === "anthropic" ? { messages: "/v1/messages" }
+      : tag === "gemini" ? { google: "/v1beta/models" }
+        : { responses: "/v1/responses", chat: "/v1/chat/completions", messages: "/v1/messages" };
+  return runtimeDescriptor(`adapter:${tag}`, {
+    kind: "apikey",
+    priority: 50,
+    endpoints,
+    label: `Custom adapter (${tag})`,
+    images: tag === "openai" || tag === "custom",
+    modelSource: "static",
+  });
+}
+
+/** Internal descriptor for a runtime API-key pool entry. */
+export function descriptorForApiKeyEntry(entry: ApiKeyProviderLike): ProviderDescriptor {
+  const provider = entry.provider ?? "custom";
+  const wire = entry.wire ?? "";
+  const endpoints: Partial<Record<ProviderWire, string>> = {};
+  if (provider === "anthropic" || wire === "anthropic") endpoints.messages = "/anthropic/v1/messages";
+  else if (provider === "gemini" || wire === "gemini") endpoints.google = "/v1beta/models";
+  else {
+    endpoints.responses = "/openai/v1/responses";
+    endpoints.chat = "/openai/v1/chat/completions";
+  }
+  const id = `apikey:${entry.id ?? `${provider}:${entry.model ?? "model"}`}`;
+  return runtimeDescriptor(id, {
+    kind: "apikey",
+    priority: 25,
+    endpoints,
+    label: `API key (${provider}${entry.model ? `: ${entry.model}` : ""})`,
+    images: provider === "openai" || provider === "openrouter" || provider === "custom",
+    modelSource: "pool",
+    enabled: entry.enabled ?? true,
+  });
+}
+
+/** Descriptor for a built-in provider id, used when a route only carries providerId. */
+export function descriptorForProviderId(id: string | undefined): ProviderDescriptor | undefined {
+  if (!id) return undefined;
+  if (id === CODEX_PROVIDER_ID) return CODEX_OFFICIAL_PROVIDER;
+  if (id === CODEX_FALLBACK_PROVIDER_ID) return CODEX_FALLBACK_PROVIDER;
+  if (id === "opencode-go") return createOpenCodeProvider("go");
+  if (id === "opencode-zen") return createOpenCodeProvider("zen");
+  if (id === "opencode-zen-free") return createOpenCodeProvider("zen-free");
+  return undefined;
+}
+
+/**
+ * Resolve the single descriptor for any route shape (new `provider` matches or legacy
+ * `codex` / `adapter` / `api-key` matches). Every route handler can therefore ask the
+ * same capability helpers regardless of the match's historic `kind`.
+ */
+export function providerDescriptorForRoute(route: ProviderRouteLike | undefined): ProviderDescriptor | undefined {
+  if (!route) return undefined;
+  if (route.descriptor) return route.descriptor;
+  if (route.providerId) {
+    const byId = descriptorForProviderId(route.providerId);
+    if (byId) return byId;
+  }
+  if (route.kind === "provider") return descriptorForProviderId(route.providerId);
+  if (route.kind === "codex") return CODEX_OFFICIAL_PROVIDER;
+  if (route.kind === "adapter") return descriptorForAdapterTag(route.adapter?.tag ?? "custom");
+  if (route.kind === "api-key" && route.entry) return descriptorForApiKeyEntry(route.entry);
+  return undefined;
+}
+
+/** Stable provider id for responses/logs, including legacy route shapes. */
+export function providerIdForRoute(route: ProviderRouteLike | undefined): string | undefined {
+  return route?.providerId ?? providerDescriptorForRoute(route)?.id;
+}
+
+/** Whether a matched route belongs to one provider kind (descriptor-driven). */
+export function routeHasProviderKind(
+  route: ProviderRouteLike | undefined,
+  kind: ProviderKind,
+): boolean {
+  return providerDescriptorForRoute(route)?.kind === kind;
+}
+
 /** Registry preloaded with the five built-in providers. */
 export function createDefaultProviderRegistry(): ProviderRegistry {
   return new ProviderRegistry([

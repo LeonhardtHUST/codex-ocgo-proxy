@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import { resolve } from "node:path";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import {
+  CODEX_FALLBACK_PROVIDER_ID,
   PROVIDER_SURFACES,
   createDefaultProviderRegistry,
   createOpenCodeProvider,
+  descriptorForApiKeyEntry,
   isUnsupportedProviderSurface,
+  providerDescriptorForRoute,
   providerSupportsSurface,
   type ProviderSurface,
 } from "@src/opencode/providers.js";
@@ -17,20 +20,73 @@ import { modelSurfaces } from "@src/opencode/models-view.js";
 const catalog = new OpenCodeCatalog();
 catalog.loadSeed(resolve("config", "opencode-models.seed.json"));
 
-/** Where each declared surface is locked by a mock contract test. */
-const SURFACE_CONTRACT_FILES: Record<Exclude<ProviderSurface, "google">, string> = {
-  responses: "tests/unit/routes/opencode-responses.test.ts",
-  "responses.review": "tests/unit/routes/opencode-responses.test.ts",
-  "responses.compact": "tests/unit/routes/opencode-responses.test.ts",
-  "responses.alpha_search": "tests/unit/routes/opencode-responses.test.ts",
-  chat: "tests/unit/routes/opencode-chat-messages.test.ts",
-  messages: "tests/unit/routes/opencode-chat-messages.test.ts",
-  "messages.count_tokens": "tests/unit/routes/opencode-responses.test.ts",
-  "google.generate": "tests/unit/routes/opencode-capabilities.test.ts",
-  "google.count_tokens": "tests/unit/routes/opencode-responses.test.ts",
-  images: "tests/unit/routes/opencode-capabilities.test.ts",
-  embeddings: "tests/unit/routes/opencode-capabilities.test.ts",
-  websocket: "tests/integration/opencode-websocket.test.ts",
+/** Where each surface is locked by a success mock contract or a rejection assertion. */
+const SURFACE_MATRIX: Record<Exclude<ProviderSurface, "google">, {
+  status: "declared" | "unsupported";
+  file: string;
+  successMarker?: string;
+  rejectionMarker?: string;
+}> = {
+  responses: {
+    status: "declared",
+    file: "tests/unit/routes/opencode-responses.test.ts",
+    successMarker: "authorizes a client key without OAuth",
+  },
+  "responses.review": {
+    status: "declared",
+    file: "tests/unit/routes/opencode-responses.test.ts",
+    successMarker: "serves /v1/responses/review for OpenCode",
+  },
+  "responses.compact": {
+    status: "unsupported",
+    file: "tests/unit/routes/opencode-responses.test.ts",
+    rejectionMarker: '["/v1/responses/compact", "responses.compact"]',
+  },
+  "responses.alpha_search": {
+    status: "unsupported",
+    file: "tests/unit/routes/opencode-responses.test.ts",
+    rejectionMarker: '["/v1/alpha/search", "responses.alpha_search"]',
+  },
+  chat: {
+    status: "declared",
+    file: "tests/unit/routes/opencode-chat-messages.test.ts",
+    successMarker: "OpenCode chat and messages bridge",
+  },
+  messages: {
+    status: "declared",
+    file: "tests/unit/routes/opencode-chat-messages.test.ts",
+    successMarker: "OpenCode chat and messages bridge",
+  },
+  "messages.count_tokens": {
+    status: "declared",
+    file: "tests/unit/routes/opencode-responses.test.ts",
+    successMarker: "answers /v1/messages/count_tokens locally for OpenCode",
+  },
+  "google.generate": {
+    status: "declared",
+    file: "tests/unit/routes/opencode-capabilities.test.ts",
+    successMarker: "routes Gemini generateContent on a google-wire model",
+  },
+  "google.count_tokens": {
+    status: "declared",
+    file: "tests/unit/routes/opencode-responses.test.ts",
+    successMarker: "answers Gemini :countTokens locally for OpenCode",
+  },
+  images: {
+    status: "declared",
+    file: "tests/unit/routes/opencode-capabilities.test.ts",
+    successMarker: "serves OpenCode images generations with catalog-selected wire and credentials",
+  },
+  embeddings: {
+    status: "declared",
+    file: "tests/unit/routes/opencode-capabilities.test.ts",
+    successMarker: "serves OpenCode embeddings with passthrough fields through the OpenCode pool",
+  },
+  websocket: {
+    status: "declared",
+    file: "tests/integration/opencode-websocket.test.ts",
+    successMarker: "streams OpenCode Responses SSE events back as WebSocket frames",
+  },
 };
 
 function walk(dir: string): string[] {
@@ -57,17 +113,57 @@ describe("provider surface declaration contract", () => {
     );
   });
 
-  it("locks every declared surface with a mock contract test file", () => {
-    for (const surface of declared) {
-      const file = surface === "google"
-        ? SURFACE_CONTRACT_FILES["google.generate"]
-        : SURFACE_CONTRACT_FILES[surface as Exclude<ProviderSurface, "google">];
-      expect(file, `missing evidence map for ${surface}`).toBeTruthy();
-      const path = resolve(file);
-      expect(existsSync(path), `missing contract test ${file}`).toBe(true);
+  it("locks every declared surface with a success mock contract and every undeclared one with a rejection", () => {
+    for (const surface of PROVIDER_SURFACES.filter((item) => item !== "google")) {
+      const entry = SURFACE_MATRIX[surface];
+      const supported = providerSupportsSurface(provider, surface);
+      expect(entry, `missing matrix row for ${surface}`).toBeTruthy();
+      expect(entry.status === "declared", `matrix status mismatch for ${surface}`).toBe(supported);
+      const path = resolve(entry.file);
+      expect(existsSync(path), `missing contract test ${entry.file}`).toBe(true);
       const contents = readFileSync(path, "utf8");
-      expect(contents.length, `empty contract test ${file}`).toBeGreaterThan(100);
+      if (supported) {
+        expect(entry.successMarker, `missing success marker for ${surface}`).toBeTruthy();
+        expect(contents, `no success mock contract for ${surface}`).toContain(entry.successMarker!);
+      } else {
+        expect(entry.rejectionMarker, `missing rejection marker for ${surface}`).toBeTruthy();
+        expect(contents, `no rejection assertion for ${surface}`).toContain(entry.rejectionMarker!);
+        expect(contents).toContain("provider_unsupported_surface");
+      }
     }
+  });
+
+  it("keeps route handlers on descriptor capability helpers instead of provider-name branches", () => {
+    const routeFiles = [
+      "src/routes/chat.ts",
+      "src/routes/messages.ts",
+      "src/routes/gemini.ts",
+      "src/routes/responses.ts",
+      "src/routes/images.ts",
+      "src/routes/embeddings.ts",
+    ];
+    for (const file of routeFiles) {
+      const source = readFileSync(resolve(file), "utf8");
+      expect(source, `${file} must use isUnsupportedProviderSurface`).toContain("isUnsupportedProviderSurface");
+      expect(source, `${file} must not regress to family route special-cases`).not.toContain("isOpenCodeProviderRoute");
+      expect(source, `${file} must not branch on literal provider ids`).not.toMatch(/providerId\s*===\s*["']opencode/);
+    }
+    const router = readFileSync(resolve("src/proxy/upstream-router.ts"), "utf8");
+    expect(router).toContain("descriptorForApiKeyEntry");
+    expect(router).toContain("descriptorForAdapterTag");
+  });
+
+  it("gives legacy adapter/api-key descriptors the same capability interface", () => {
+    const adapter = providerDescriptorForRoute({ kind: "adapter", adapter: { tag: "anthropic" } });
+    expect(adapter).toMatchObject({ id: "adapter:anthropic", kind: "apikey", endpoints: { messages: "/v1/messages" } });
+    expect(providerSupportsSurface(adapter, "messages")).toBe(true);
+    const apiKey = descriptorForApiKeyEntry({ id: "k1", provider: "openai", model: "gpt-4o" });
+    expect(apiKey).toMatchObject({ id: "apikey:k1", kind: "apikey", modelSource: "pool" });
+    expect(providerSupportsSurface(apiKey, "chat")).toBe(true);
+    expect(providerSupportsSurface(apiKey, "embeddings")).toBe(false);
+    const fallback = createDefaultProviderRegistry().get(CODEX_FALLBACK_PROVIDER_ID);
+    expect(providerDescriptorForRoute({ kind: "provider", providerId: CODEX_FALLBACK_PROVIDER_ID })?.id)
+      .toBe(fallback?.id);
   });
 
   it("keeps unsupported surfaces covered by an explicit rejection assertion", () => {

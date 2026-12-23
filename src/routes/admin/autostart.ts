@@ -101,7 +101,8 @@ export function createAutostartRoutes(options: AutostartRouteOptions): Hono {
 
   // One explicit UAC prompt: spawn the helper through Start-Process -Verb RunAs.
   app.post(`${PATH}/elevate`, async (c) => {
-    if (process.platform !== "win32") return c.json({ ok: false, error: "elevation is only supported on Windows" }, 400);
+    const platform = options.deps?.platform ?? process.platform;
+    if (platform !== "win32") return c.json({ ok: false, error: "elevation is only supported on Windows" }, 400);
     const body: unknown = await c.req.json().catch(() => ({}));
     const enabled = typeof (body as { enabled?: unknown })?.enabled === "boolean" ? (body as { enabled: boolean }).enabled : true;
     const settings = options.getSettings();

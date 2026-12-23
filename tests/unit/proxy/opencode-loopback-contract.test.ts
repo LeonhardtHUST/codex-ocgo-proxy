@@ -34,14 +34,23 @@ const frames = [
 const encodeFrame = (data: (typeof frames)[number]) =>
   `event: ${data.type}\r\ndata: ${JSON.stringify(data)}\r\n\r\n`;
 
+const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] as const;
+
 describe("OpenCode M0: Responses adapter against a real loopback HTTP server", () => {
   let server: Server;
   let adapter: ResponsesUpstream;
   let mode: "sse" | "hold" | "rate-limit";
   let received: { url?: string; method?: string; headers: IncomingHttpHeaders; body: string }[];
   let disconnected: Promise<boolean>;
+  const savedProxyEnv: Partial<Record<(typeof PROXY_ENV_KEYS)[number], string>> = {};
 
   beforeEach(async () => {
+    for (const key of PROXY_ENV_KEYS) {
+      if (process.env[key] !== undefined) {
+        savedProxyEnv[key] = process.env[key];
+        delete process.env[key];
+      }
+    }
     mode = "sse";
     received = [];
     let closed!: (beforeEnd: boolean) => void;
@@ -74,6 +83,10 @@ describe("OpenCode M0: Responses adapter against a real loopback HTTP server", (
   });
 
   afterEach(async () => {
+    for (const key of PROXY_ENV_KEYS) {
+      if (savedProxyEnv[key] !== undefined) process.env[key] = savedProxyEnv[key];
+      delete savedProxyEnv[key];
+    }
     await new Promise<void>((resolve, reject) => {
       server.close((error) => error ? reject(error) : resolve());
       server.closeAllConnections();

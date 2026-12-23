@@ -112,6 +112,33 @@ jobs:
       - name: Build web assets
         run: npm run build:web
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: actions/cache@v4
+        with:
+          path: native/ocx-router/target
+          key: native-ocx-router-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/ocx-router/Cargo.lock') }}
+          restore-keys: native-ocx-router-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build ocx-router.exe and verify packaging artifact
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path native/ocx-router/Cargo.toml
+          $src = "native/ocx-router/target/release/ocx-router.exe"
+          if (!(Test-Path $src)) { throw "ocx-router.exe was not built" }
+          $dest = "packages/electron/native/ocx-router"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item $src "$dest/ocx-router.exe" -Force
+          if (!(Test-Path "$dest/ocx-router.exe")) { throw "ocx-router.exe missing from packaging path" }
+          $info = Get-Item "$dest/ocx-router.exe"
+          if ($info.Length -le 0) { throw "ocx-router.exe is empty" }
+          Write-Host "ocx-router.exe bytes=$($info.Length)"
+
+      - name: Run Rust contract and loopback tests
+        run: npx vitest run tests/contract/opencode-protocol-parity.test.ts tests/integration/opencode-rust-router.test.ts tests/unit/opencode/rust-router.test.ts
+
       - name: Run Windows root vitest suite
         run: npm run test:windows
 

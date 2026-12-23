@@ -19,15 +19,26 @@ quality_conclusion() {
     return 0
   fi
 
-  jq -r --arg path "$QUALITY_PATH" --arg sha "$target_sha" '
-    [ (if type == "array" then .[] else . end)
-     | .workflow_runs[]?
-     | select(.path == $path and .head_sha == $sha)
-     | {conclusion, status, created_at, run_number, run_attempt, id}
-    ]
-    | sort_by([.created_at, (.run_number // 0), (.run_attempt // 0), (.id // 0)])
-    | if length == 0 then "missing-checks" else .[-1] | if .status != "completed" then "not-green" else (.conclusion // "") end end
-  ' <<< "$runs_json"
+  node -e '
+    const fs = require("fs");
+    const [path, sha] = process.argv.slice(1);
+    let raw;
+    try { raw = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.stdout.write("missing-checks\n"); process.exit(0); }
+    const pages = Array.isArray(raw) ? raw : [raw];
+    const runs = [];
+    for (const page of pages) {
+      const list = page && Array.isArray(page.workflow_runs) ? page.workflow_runs : Array.isArray(page) ? page : [];
+      for (const run of list) if (run && run.path === path && run.head_sha === sha) runs.push(run);
+    }
+    runs.sort((a, b) => {
+      const keys = [String(a.created_at ?? ""), Number(a.run_number ?? 0), Number(a.run_attempt ?? 0), Number(a.id ?? 0)];
+      const other = [String(b.created_at ?? ""), Number(b.run_number ?? 0), Number(b.run_attempt ?? 0), Number(b.id ?? 0)];
+      for (let i = 0; i < keys.length; i++) if (keys[i] < other[i]) return -1; else if (keys[i] > other[i]) return 1;
+      return 0;
+    });
+    const last = runs.at(-1);
+    process.stdout.write(!last ? "missing-checks" : last.status !== "completed" ? "not-green" : String(last.conclusion ?? "") + "\n");
+  ' "$QUALITY_PATH" "$target_sha" <<< "$runs_json"
 }
 
 LATEST_CONCLUSION=$(quality_conclusion "$SHA")

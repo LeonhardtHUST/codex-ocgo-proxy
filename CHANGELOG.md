@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **收尾与 CI 加固**：Windows `ci-quality` 增加 `ocx-router.exe` 构建与 `packages/electron/native/ocx-router` 产物校验，
+  并在 Windows runner 上运行 Rust 协议/回环合同；`check-promote-ci.sh` 移除对 `jq` 的依赖；修复 Windows 路径工具、
+  autostart 平台注入、loopback 代理环境隔离等导致全量测试在 Linux/代理环境下失败的测试适配问题。
+
 - **P5.1 Provider 路由收口**：`UpstreamRouter.resolveMatch()` 的 `codex` / `adapter` / `api-key` 旧 kind 保持兼容，
   同时附带统一的 `ProviderDescriptor`（`providerDescriptorForRoute` / `providerIdForRoute` / `routeHasProviderKind`）；
   route handlers 全部改走 `isUnsupportedProviderSurface` 描述符判能力，不再散落 provider 名称特判；

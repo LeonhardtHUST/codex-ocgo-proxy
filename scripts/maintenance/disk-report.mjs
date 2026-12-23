@@ -21,7 +21,7 @@
 
 import { readdir, lstat, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -41,12 +41,18 @@ export const CATEGORY_LABELS = {
   workspace: "仓库构建产物",
 };
 
+function resolveCliPath(value) {
+  // Preserve Windows absolute paths even when the CLI runs on another host (tests/CI docs).
+  if (/^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\")) return win32.normalize(value);
+  return resolve(value);
+}
+
 export function parseArgs(argv) {
   const options = { json: false, root: REPO_ROOT, depth: 3 };
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     if (arg === "--json") options.json = true;
-    else if (arg === "--root") options.root = resolve(argv[++index] ?? options.root);
+    else if (arg === "--root") options.root = resolveCliPath(argv[++index] ?? options.root);
     else if (arg === "--depth") options.depth = Number(argv[++index] ?? options.depth) || options.depth;
     else if (arg === "--help" || arg === "-h") options.help = true;
   }
@@ -118,13 +124,14 @@ export function candidatePaths({ platform, env = process.env, home = homedir(), 
   const groups = { install: [], updater: [], browser: [], "user-data": [], workspace: [] };
 
   if (platform === "win32") {
-    const appData = env.APPDATA?.trim() || join(home, "AppData", "Roaming");
-    const localAppData = env.LOCALAPPDATA?.trim() || join(home, "AppData", "Local");
+    const wjoin = win32.join;
+    const appData = env.APPDATA?.trim() || wjoin(home, "AppData", "Roaming");
+    const localAppData = env.LOCALAPPDATA?.trim() || wjoin(home, "AppData", "Local");
     for (const name of APP_NAMES) {
-      groups["user-data"].push(join(appData, name));
-      groups.browser.push(join(localAppData, name));
-      groups.install.push(join(localAppData, "Programs", name));
-      groups.updater.push(join(localAppData, `${name}-updater`));
+      groups["user-data"].push(wjoin(appData, name));
+      groups.browser.push(wjoin(localAppData, name));
+      groups.install.push(wjoin(localAppData, "Programs", name));
+      groups.updater.push(wjoin(localAppData, `${name}-updater`));
     }
   } else if (platform === "darwin") {
     for (const name of APP_NAMES) {
@@ -144,11 +151,12 @@ export function candidatePaths({ platform, env = process.env, home = homedir(), 
     }
   }
 
+  const pathJoin = platform === "win32" ? win32.join : join;
   groups.workspace.push(
     ...["dist", "dist-electron", "public", "release", "portable-release", "node_modules", "data", ".git"]
-      .map((entry) => join(root, entry)),
-    join(root, "native", "target"),
-    join(root, "native", "ocx-router", "target"),
+      .map((entry) => pathJoin(root, entry)),
+    pathJoin(root, "native", "target"),
+    pathJoin(root, "native", "ocx-router", "target"),
   );
 
   return groups;
@@ -156,10 +164,13 @@ export function candidatePaths({ platform, env = process.env, home = homedir(), 
 
 /** De-duplicate and drop nested paths so nothing is counted twice. */
 export function normalizeCandidates(paths) {
-  const unique = [...new Set(paths.map((entry) => resolve(entry)))].sort();
+  const windowsPaths = paths.length > 0 && paths.every((entry) => /^[A-Za-z]:[\\/]/.test(entry) || entry.startsWith("\\\\"));
+  const normalized = paths.map((entry) => windowsPaths ? win32.normalize(entry) : resolve(entry));
+  const unique = [...new Set(normalized)].sort();
+  const separator = windowsPaths || process.platform === "win32" ? "\\" : "/";
   return unique.filter((entry, index) => {
     const previous = unique[index - 1];
-    return !previous || !(entry === previous || entry.startsWith(`${previous}${process.platform === "win32" ? "\\" : "/"}`));
+    return !previous || !(entry === previous || entry.startsWith(`${previous}${separator}`));
   });
 }
 

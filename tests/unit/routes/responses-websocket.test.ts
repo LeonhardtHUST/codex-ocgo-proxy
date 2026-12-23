@@ -119,6 +119,7 @@ import { ClientKeyPool } from "@src/auth/client-key-pool.js";
 import { loadStaticModels } from "@src/models/model-store.js";
 import { createResponsesRoutes } from "@src/routes/responses.js";
 import { ResponsesWebSocketServer } from "@src/routes/responses-websocket.js";
+import { createDefaultProviderRegistry } from "@src/opencode/providers.js";
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
@@ -204,7 +205,14 @@ describe("client-facing WebSocket on /v1/responses (issue #681)", () => {
     await new Promise<void>((resolve) => server.once("listening", () => resolve()));
     const addr = server.address() as AddressInfo;
     port = addr.port;
-    wsServer = new ResponsesWebSocketServer({ server, app, accountPool: pool, clientKeyPool, isOpenCodeModel: (model) => model.startsWith("ocgo:") });
+    const opencodeProvider = { providerId: "opencode-zen", descriptor: createDefaultProviderRegistry().get("opencode-zen") };
+    wsServer = new ResponsesWebSocketServer({
+      server,
+      app,
+      accountPool: pool,
+      clientKeyPool,
+      resolveModelProvider: (model) => model.startsWith("ocgo:") ? opencodeProvider : undefined,
+    });
   });
 
   afterEach(async () => {
@@ -238,7 +246,7 @@ describe("client-facing WebSocket on /v1/responses (issue #681)", () => {
     const { ws } = await connectClient(port);
     const received = receiveJsonFrames(ws, 1);
     ws.send(JSON.stringify({ model: "ocgo:kimi-k2.5", input: "Hello", stream: true }));
-    expect(await received).toMatchObject([{ error: { code: "ocgo_unsupported_endpoint" } }]);
+    expect(await received).toMatchObject([{ error: { code: "provider_unsupported_surface" } }]);
     expect(requestedStreams).toBe(0);
     ws.close();
   });

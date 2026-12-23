@@ -5,7 +5,8 @@
  * explicitly include "embeddings". Codex accounts are not used for this path.
  */
 
-import { unsupportedOpenCodeEndpoint } from "./opencode-responses.js";
+import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
+import { isUnsupportedProviderSurface } from "../opencode/providers.js";
 import type { UpstreamRouter } from "../proxy/upstream-router.js";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -124,7 +125,10 @@ export function createEmbeddingsRoutes(
       return c.json(openAIError(modelCheck.message || "Model not allowed", "model_not_allowed", "model"));
     }
 
-    if (upstreamRouter?.isOpenCodeModel(parsed.data.model)) return unsupportedOpenCodeEndpoint(c);
+    const routeMatch = upstreamRouter?.resolveMatch(parsed.data.model);
+    if (routeMatch?.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, "embeddings")) {
+      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "embeddings");
+    }
     const resolved = resolveEmbeddingEntry(apiKeyPool, parsed.data.model);
     if (!resolved) {
       c.status(404);

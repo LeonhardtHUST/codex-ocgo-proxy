@@ -23,6 +23,7 @@ import { parseOpenCodeModelRef, type OpenCodeTier } from "./namespace.js";
 import type { FallbackGraph, FallbackNode } from "./fallback-graph/model.js";
 import type { FallbackGraphStore } from "./fallback-graph/store.js";
 import { chooseNextNode, createTraversalState, entryNodeFor, markVisited } from "./fallback-graph/runtime.js";
+import { classifyProviderErrorResponse } from "../proxy/error-classification.js";
 
 export interface FallbackAwareOptions extends OpenCodeResponsesOptions {
   graphStore?: Pick<FallbackGraphStore, "read">;
@@ -36,33 +37,9 @@ export interface RouteLike {
   tier?: string;
 }
 
-/** Error codes emitted by the OpenCode handler mapped to graph failure classes. */
-const CODE_TO_FAILURE: Record<string, string> = {
-  ocgo_rate_limited: "rate_limited",
-  ocgo_quota_exhausted: "quota_exhausted",
-  ocgo_model_denied: "model_denied",
-  ocgo_invalid_key: "invalid_key",
-  ocgo_free_limit: "free_limit",
-  ocgo_unreachable: "upstream_unavailable",
-  ocgo_timeout: "timeout",
-  ocgo_policy_rejected: "policy_rejected",
-  ocgo_unsupported_request: "unsupported_capability",
-  ocgo_bad_response: "upstream_unavailable",
-  ocgo_request_failed: "upstream_unavailable",
-};
-
 /** Read the failure class out of an error response body, if it is routable. */
 export function failureFromErrorBody(status: number, body: unknown): string | undefined {
-  if (status < 400) return undefined;
-  const root = body && typeof body === "object" ? body as Record<string, unknown> : undefined;
-  const error = root?.error && typeof root.error === "object" ? root.error as Record<string, unknown> : undefined;
-  const code = typeof error?.code === "string" ? error.code : typeof root?.error === "string" ? root.error : undefined;
-  if (code && CODE_TO_FAILURE[code]) return CODE_TO_FAILURE[code];
-  if (status === 429) return "rate_limited";
-  if (status === 401 || status === 403) return "invalid_key";
-  if (status === 504) return "timeout";
-  if (status >= 500) return "upstream_unavailable";
-  return undefined;
+  return classifyProviderErrorResponse(status, body);
 }
 
 /** Provider-namespaced graph target, e.g. `codex-fallback:gpt-5.1`. */

@@ -35,9 +35,14 @@ import {
   sanitizeClientMetadata,
 } from "../proxy/openai-subagent.js";
 import { PASSTHROUGH_FORMAT } from "./responses-passthrough.js";
-import { handleOpenCodeResponses, unsupportedOpenCodeEndpoint, type OpenCodeResponsesOptions } from "./opencode-responses.js";
+import { handleOpenCodeResponses, type OpenCodeResponsesOptions } from "./opencode-responses.js";
 import { handleWithFallback } from "../opencode/fallback-dispatch.js";
 import { handleProviderRoute } from "./provider-bridge.js";
+import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
+import {
+  isOpenCodeProviderRoute,
+  isUnsupportedProviderSurface,
+} from "../opencode/providers.js";
 import { handleCompact } from "./responses-compact.js";
 import { handleCodexAuxiliaryJson } from "./codex-auxiliary.js";
 import {
@@ -167,8 +172,11 @@ export function createResponsesRoutes(
         ? { kind: "codex" as const }
         : { kind: "not-found" as const });
 
-    if (routeMatch.kind === "opencode") {
-      if (c.req.path.endsWith("/review")) return unsupportedOpenCodeEndpoint(c);
+    if (routeMatch.kind === "provider" && isOpenCodeProviderRoute(routeMatch)) {
+      const surface = c.req.path.endsWith("/review") ? "responses.review" : "responses";
+      if (isUnsupportedProviderSurface(routeMatch.descriptor, surface)) {
+        return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, surface);
+      }
       const requestId = c.get("requestId") ?? randomUUID().slice(0, 8);
       c.set("requestId", requestId);
       enqueueLogEntry({
@@ -432,7 +440,9 @@ export function createResponsesRoutes(
     }
 
     const routeMatch = upstreamRouter?.resolveMatch(rawModel);
-    if (routeMatch?.kind === "opencode") return unsupportedOpenCodeEndpoint(c);
+    if (routeMatch?.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, "responses.compact")) {
+      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "responses.compact");
+    }
     const allowUnauthenticated = routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter";
     const authErr = checkAuth(c, accountPool, allowUnauthenticated);
     if (authErr) return authErr;
@@ -491,7 +501,10 @@ export function createResponsesRoutes(
     }
 
     const routeMatch = upstreamRouter?.resolveMatch(rawModel);
-    if (routeMatch?.kind === "opencode") return unsupportedOpenCodeEndpoint(c);
+    const surface = path === "alpha/search" ? "responses.alpha_search" : null;
+    if (surface && routeMatch?.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, surface)) {
+      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, surface);
+    }
     const allowUnauthenticated = routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter";
     const authErr = checkAuth(c, accountPool, allowUnauthenticated);
     if (authErr) return authErr;

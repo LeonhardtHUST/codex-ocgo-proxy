@@ -5,7 +5,8 @@
  * POST /v1beta/models/{model}:countTokens — local token estimate (no upstream)
  */
 
-import { unsupportedOpenCodeEndpoint } from "./opencode-responses.js";
+import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
+import { isUnsupportedProviderSurface } from "../opencode/providers.js";
 import { Hono } from "hono";
 import type { StatusCode } from "hono/utils/http-status";
 import type { GeminiErrorResponse } from "../types/gemini.js";
@@ -201,7 +202,10 @@ export function createGeminiRoutes(
       );
     }
 
-    if (upstreamRouter?.isOpenCodeModel?.(geminiModel)) return unsupportedOpenCodeEndpoint(c);
+    const providerMatch = upstreamRouter?.resolveMatch(geminiModel);
+    if (providerMatch?.kind === "provider" && isUnsupportedProviderSurface(providerMatch.descriptor, "google")) {
+      return providerUnsupportedSurfaceResponse(c, providerMatch.providerId, "google");
+    }
 
     // countTokens is answered locally — it must never reach the upstream and
     // does not require an authenticated account (google-genai SDKs call it

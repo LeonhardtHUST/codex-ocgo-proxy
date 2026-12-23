@@ -27,6 +27,11 @@ import type { AccountPool } from "../auth/account-pool.js";
 import type { ClientKeyPool } from "../auth/client-key-pool.js";
 import { getConfig } from "../config.js";
 import { parseSSEStream } from "../proxy/codex-sse.js";
+import {
+  isUnsupportedProviderSurface,
+  type ProviderDescriptor,
+} from "../opencode/providers.js";
+import { PROVIDER_UNSUPPORTED_SURFACE_CODE } from "./provider-surface.js";
 
 /** The only path this server accepts upgrades for. */
 const UPGRADE_PATH = "/v1/responses";
@@ -63,7 +68,12 @@ export interface ResponsesWebSocketServerOptions {
   app: Hono;
   accountPool: AccountPool;
   clientKeyPool?: ClientKeyPool;
-  isOpenCodeModel?: (model: string) => boolean;
+  /**
+   * Resolve the provider descriptor that owns a model reference. Used before
+   * dispatching a frame so provider-capability limits reject unsupported
+   * surfaces explicitly instead of relying on OpenCode-specific checks.
+   */
+  resolveModelProvider?: (model: string) => { providerId: string; descriptor?: ProviderDescriptor } | undefined;
 }
 
 export class ResponsesWebSocketServer {
@@ -71,7 +81,7 @@ export class ResponsesWebSocketServer {
   private readonly app: Hono;
   private readonly accountPool: AccountPool;
   private readonly clientKeyPool?: ClientKeyPool;
-  private readonly isOpenCodeModel?: (model: string) => boolean;
+  private readonly resolveModelProvider?: (model: string) => { providerId: string; descriptor?: ProviderDescriptor } | undefined;
   private readonly wss: WebSocketServer;
   private readonly onUpgradeBound: (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
   private closed = false;
@@ -81,7 +91,7 @@ export class ResponsesWebSocketServer {
     this.app = options.app;
     this.accountPool = options.accountPool;
     this.clientKeyPool = options.clientKeyPool;
-    this.isOpenCodeModel = options.isOpenCodeModel;
+    this.resolveModelProvider = options.resolveModelProvider;
 
     this.wss = new WebSocketServer({ noServer: true });
     this.wss.on("connection", (ws, req) => this.handleConnection(ws, req));
@@ -291,15 +301,22 @@ export class ResponsesWebSocketServer {
    * handler and stream the resulting SSE events back as WS text frames.
    */
   private async dispatch(ws: WebSocket, req: IncomingMessage, body: string, signal: AbortSignal): Promise<void> {
-    if (this.isOpenCodeModel) {
+    if (this.resolveModelProvider) {
       // Leave invalid JSON to the existing HTTP error handler.
       let model: unknown;
       try { model = (JSON.parse(body) as { model?: unknown } | null)?.model; } catch { /* forward for normal validation */ }
-      if (typeof model === "string" && this.isOpenCodeModel(model)) {
-        this.sendErrorFrame(ws, JSON.stringify({
-          error: { code: "ocgo_unsupported_endpoint", type: "invalid_request_error", message: "OpenCode requires HTTP POST /v1/responses" },
-        }));
-        return;
+      if (typeof model === "string") {
+        const provider = this.resolveModelProvider(model);
+        if (provider && isUnsupportedProviderSurface(provider.descriptor, "websocket")) {
+          this.sendErrorFrame(ws, JSON.stringify({
+            error: {
+              code: PROVIDER_UNSUPPORTED_SURFACE_CODE,
+              type: "invalid_request_error",
+              message: `Provider "${provider.providerId}" does not support the "websocket" surface; use HTTP POST /v1/responses`,
+            },
+          }));
+          return;
+        }
       }
     }
     const headers: Record<string, string> = { "Content-Type": "application/json" };

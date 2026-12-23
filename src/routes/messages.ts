@@ -3,9 +3,11 @@
  * POST /v1/messages — compatible with Claude Code CLI and other Anthropic clients.
  */
 
-import { unsupportedOpenCodeEndpoint } from "./opencode-responses.js";
+import { opencodeErrorResponse } from "./opencode-responses.js";
 import { handleOpenCodeDirect, type OpenCodeBridge } from "./opencode-bridge.js";
 import { handleProviderRoute } from "./provider-bridge.js";
+import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
+import { isOpenCodeProviderRoute, isUnsupportedProviderSurface } from "../opencode/providers.js";
 import { Hono, type Context } from "hono";
 import type { StatusCode } from "hono/utils/http-status";
 import { AnthropicCountTokensRequestSchema, AnthropicMessagesRequestSchema } from "../types/anthropic.js";
@@ -136,7 +138,10 @@ export function createMessagesRoutes(
       return c.json(makeError("permission_error", modelCheck.message || "Model not allowed"));
     }
 
-    if (upstreamRouter?.isOpenCodeModel?.(parsed.data.model)) return unsupportedOpenCodeEndpoint(c);
+    const routeMatch = upstreamRouter?.resolveMatch(parsed.data.model);
+    if (routeMatch?.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, "messages.count_tokens")) {
+      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "messages.count_tokens");
+    }
     return c.json({ input_tokens: estimateCountTokens(parsed.data) });
   });
 
@@ -159,9 +164,14 @@ export function createMessagesRoutes(
     }
 
     const routeMatch = upstreamRouter?.resolveMatch(req.model);
-    if (routeMatch?.kind === "opencode" && !opencodeBridge) return unsupportedOpenCodeEndpoint(c);
+    if (routeMatch?.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, "messages")) {
+      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "messages");
+    }
     const allowUnauthenticated = routeMatch?.kind === "api-key" || routeMatch?.kind === "adapter";
-    const isOpenCodeRoute = routeMatch?.kind === "opencode";
+    const isOpenCodeRoute = routeMatch?.kind === "provider" && isOpenCodeProviderRoute(routeMatch);
+    if (isOpenCodeRoute && !opencodeBridge) {
+      return opencodeErrorResponse(c, 503, "ocgo_unavailable", "OpenCode provider is not configured for messages");
+    }
 
     // Auth check (a configured fallback upstream apikey is a valid last-resort).
     if (!allowUnauthenticated && !accountPool.isAuthenticated() && !fallbackUpstream?.isConfigured()) {
@@ -219,7 +229,7 @@ export function createMessagesRoutes(
       }),
     });
 
-    if (routeMatch?.kind === "opencode" && opencodeBridge) {
+    if (isOpenCodeRoute && routeMatch?.kind === "provider" && opencodeBridge) {
       return handleOpenCodeDirect({
         c,
         bridge: opencodeBridge,

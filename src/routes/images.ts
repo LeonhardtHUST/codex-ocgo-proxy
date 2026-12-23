@@ -13,7 +13,8 @@
  * 两种模式共享同一转换。
  */
 
-import { unsupportedOpenCodeEndpoint } from "./opencode-responses.js";
+import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
+import { isUnsupportedProviderSurface } from "../opencode/providers.js";
 import { Hono, type Context } from "hono";
 import type { AccountPool } from "../auth/account-pool.js";
 import type { ClientKeyPool } from "../auth/client-key-pool.js";
@@ -300,7 +301,12 @@ export function createImagesRoutes(
 
     if (rawModel && upstreamRouter) {
       const routeMatch = upstreamRouter.resolveMatch(rawModel);
-      if (routeMatch.kind === "opencode") return unsupportedOpenCodeEndpoint(c);
+      if (routeMatch.kind === "provider") {
+        if (isUnsupportedProviderSurface(routeMatch.descriptor, "images")) {
+          return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "images");
+        }
+        return modelNotFound(c, rawModel);
+      }
       if (routeMatch.kind === "api-key" || routeMatch.kind === "adapter") {
         if (supportsCodexAuxiliaryJson(routeMatch.adapter)) {
           return runApiKeyImagesPassthrough(

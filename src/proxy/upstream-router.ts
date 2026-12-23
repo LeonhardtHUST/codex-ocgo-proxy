@@ -17,10 +17,11 @@ import type { UpstreamAdapter } from "./upstream-adapter.js";
 import type { ApiKeyPool, ApiKeyEntry } from "../auth/api-key-pool.js";
 import { getModelAliases, getModelCatalog, getModelInfo, stripKnownModelSuffixes } from "../models/model-store.js";
 import { hasOpenCodeModelPrefix, isOpenCodeModelId, OPENCODE_MODEL_PREFIX } from "../opencode-legacy-config.js";
-import { parseOpenCodeModelRef, tierToProviderId } from "../opencode/namespace.js";
+import { parseOpenCodeModelRef, tierToProviderId, type OpenCodeTier } from "../opencode/namespace.js";
 import {
   CODEX_FALLBACK_PROVIDER_ID,
   createDefaultProviderRegistry,
+  isOpenCodeProviderRoute,
   type ProviderDescriptor,
   type ProviderRegistry,
 } from "../opencode/providers.js";
@@ -32,13 +33,21 @@ export type UpstreamRouteMatch =
   | { kind: "api-key"; adapter: UpstreamAdapter; entry: ApiKeyEntry; resolvedModel?: string }
   | { kind: "adapter"; adapter: UpstreamAdapter; resolvedModel?: string }
   | { kind: "codex"; adapter?: UpstreamAdapter; resolvedModel?: string }
-  | { kind: "opencode"; adapter?: never; resolvedModel: string; modelId?: string; tier?: string }
   /**
    * First-class provider route. `providerId` names a descriptor from the registry
    * (`opencode-go` / `opencode-zen` / `opencode-zen-free` / `codex-fallback`).
-   * Route handlers translate this into the provider's credential + adapter.
+   * Route handlers translate this into the provider's credential + adapter and
+   * use the descriptor's declared surfaces to reject unsupported endpoints.
    */
-  | { kind: "provider"; adapter?: never; providerId: string; descriptor?: ProviderDescriptor; resolvedModel: string; modelId?: string }
+  | {
+    kind: "provider";
+    adapter?: never;
+    providerId: string;
+    descriptor?: ProviderDescriptor;
+    resolvedModel: string;
+    modelId?: string;
+    tier?: string;
+  }
   | { kind: "not-found" };
 
 export class UpstreamRouter {
@@ -110,8 +119,29 @@ export class UpstreamRouter {
     this.openCodeNamespaceEnabled = true;
   }
 
+  /** Whether a model currently resolves to an OpenCode provider route. */
   isOpenCodeModel(model: string): boolean {
-    return this.openCodeNamespaceEnabled && hasOpenCodeModelPrefix(model);
+    if (!this.openCodeNamespaceEnabled) return false;
+    const match = this.resolveMatch(model);
+    return match.kind === "provider" && isOpenCodeProviderRoute(match);
+  }
+
+  /** Build a provider route for an OpenCode namespace, carrying its descriptor. */
+  private openCodeProviderMatch(
+    normalized: string,
+    tier: OpenCodeTier | undefined,
+    modelId: string | undefined,
+  ): Extract<UpstreamRouteMatch, { kind: "provider" }> {
+    const providerId = tierToProviderId(tier);
+    const descriptor = this.providers.get(providerId);
+    return {
+      kind: "provider",
+      providerId,
+      ...(descriptor ? { descriptor } : {}),
+      resolvedModel: normalized,
+      ...(modelId !== undefined ? { modelId } : {}),
+      ...(tier !== undefined ? { tier } : {}),
+    };
   }
 
   resolveMatch(model: string): UpstreamRouteMatch {
@@ -133,20 +163,15 @@ export class UpstreamRouter {
     }
 
     if (this.openCodeNamespaceEnabled) {
-      // All opencode namespaces (legacy `ocgo:` plus `opencode*:`) stay on the OpenCode
-      // dispatch path during the migration; route handlers are switched over separately.
+      // All opencode namespaces (legacy `ocgo:` plus `opencode*:`) resolve to a
+      // first-class provider route; consumers dispatch by providerId/descriptor.
       const ref = parseOpenCodeModelRef(normalized, { legacyOpenCode: this.legacyOpenCodePrefix });
       if (ref) {
-        return {
-          kind: "opencode",
-          resolvedModel: normalized,
-          modelId: ref.modelId,
-          ...(ref.tier ? { tier: ref.tier } : {}),
-        };
+        return this.openCodeProviderMatch(normalized, ref.tier, ref.modelId);
       }
       if (hasOpenCodeModelPrefix(normalized) &&
           (this.legacyOpenCodePrefix || !normalized.startsWith(OPENCODE_MODEL_PREFIX))) {
-        return { kind: "opencode", resolvedModel: normalized };
+        return this.openCodeProviderMatch(normalized, undefined, undefined);
       }
     }
 

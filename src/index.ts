@@ -460,7 +460,12 @@ ${bannerBorder("╚", "╝")}
     app,
     accountPool,
     clientKeyPool,
-    isOpenCodeModel: (model) => upstreamRouter.isOpenCodeModel(model),
+    resolveModelProvider: (model) => {
+      const match = upstreamRouter.resolveMatch(model);
+      return match.kind === "provider"
+        ? { providerId: match.providerId, ...(match.descriptor ? { descriptor: match.descriptor } : {}) }
+        : undefined;
+    },
   });
 
   // `serve()` returns synchronously before `listen()` actually binds.

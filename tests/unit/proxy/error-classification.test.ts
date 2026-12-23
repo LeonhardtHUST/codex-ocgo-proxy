@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { CodexApiError } from "@src/proxy/codex-types.js";
 import {
+  classifyProviderErrorResponse,
   classifyRawUpstreamError,
+  failureClassFromOcgoCode,
   extractRetryAfterSec,
   isBanError,
   isCfChallengeError,
@@ -278,5 +280,23 @@ describe("isDeterministicSchemaOrParamErrorBody / classifyRawUpstreamError", () 
   it("leaves non-5xx statuses untouched", () => {
     expect(classifyRawUpstreamError(429, REAL_BODY)).toBe(429);
     expect(classifyRawUpstreamError(400, "bad request")).toBe(400);
+  });
+});
+
+describe("provider error classification", () => {
+  it("maps public ocgo_* codes to fallback graph failure classes", () => {
+    expect(failureClassFromOcgoCode("ocgo_rate_limited")).toBe("rate_limited");
+    expect(failureClassFromOcgoCode("ocgo_quota_exhausted")).toBe("quota_exhausted");
+    expect(failureClassFromOcgoCode("ocgo_unsupported_request")).toBe("unsupported_capability");
+    expect(failureClassFromOcgoCode("ocgo_invalid_model")).toBeUndefined();
+    expect(failureClassFromOcgoCode(undefined)).toBeUndefined();
+  });
+
+  it("classifies provider error responses from structured codes or status", () => {
+    expect(classifyProviderErrorResponse(429, { error: { code: "ocgo_rate_limited" } })).toBe("rate_limited");
+    expect(classifyProviderErrorResponse(400, { error: { code: "provider_unsupported_surface" } })).toBeUndefined();
+    expect(classifyProviderErrorResponse(403, null)).toBe("invalid_key");
+    expect(classifyProviderErrorResponse(503, null)).toBe("upstream_unavailable");
+    expect(classifyProviderErrorResponse(200, { ok: true })).toBeUndefined();
   });
 });

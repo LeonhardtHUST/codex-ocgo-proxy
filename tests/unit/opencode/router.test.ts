@@ -27,13 +27,16 @@ describe("opencode namespace in the router", () => {
   it("keeps the legacy ocgo shape untouched", () => {
     const router = makeRouter();
     router.enableOpenCodeNamespace();
-    expect(router.resolveMatch("ocgo:kimi-k2.5")).toEqual({
-      kind: "opencode",
+    expect(router.resolveMatch("ocgo:kimi-k2.5")).toMatchObject({
+      kind: "provider",
+      providerId: "opencode-zen",
+      descriptor: { id: "opencode-zen", kind: "opencode" },
       resolvedModel: "ocgo:kimi-k2.5",
       modelId: "kimi-k2.5",
     });
-    expect(router.resolveMatch(" ocgo:shared-model ")).toEqual({
-      kind: "opencode",
+    expect(router.resolveMatch(" ocgo:shared-model ")).toMatchObject({
+      kind: "provider",
+      providerId: "opencode-zen",
       resolvedModel: "ocgo:shared-model",
       modelId: "shared-model",
     });
@@ -42,10 +45,10 @@ describe("opencode namespace in the router", () => {
   it("routes every opencode namespace to the ocgo dispatch path", () => {
     const router = makeRouter();
     router.enableOpenCodeNamespace();
-    expect(router.resolveMatch("opencode:glm-5.3")).toMatchObject({ kind: "opencode", modelId: "glm-5.3" });
-    expect(router.resolveMatch("opencode-zen:glm-5.3")).toMatchObject({ kind: "opencode", modelId: "glm-5.3", tier: "zen" });
-    expect(router.resolveMatch("opencode-go:minimax-m3")).toMatchObject({ kind: "opencode", modelId: "minimax-m3", tier: "go" });
-    expect(router.resolveMatch("opencode-zen-free:big-pickle")).toMatchObject({ kind: "opencode", modelId: "big-pickle", tier: "zen-free" });
+    expect(router.resolveMatch("opencode:glm-5.3")).toMatchObject({ kind: "provider", providerId: "opencode-zen", modelId: "glm-5.3" });
+    expect(router.resolveMatch("opencode-zen:glm-5.3")).toMatchObject({ kind: "provider", providerId: "opencode-zen", modelId: "glm-5.3", tier: "zen" });
+    expect(router.resolveMatch("opencode-go:minimax-m3")).toMatchObject({ kind: "provider", providerId: "opencode-go", modelId: "minimax-m3", tier: "go" });
+    expect(router.resolveMatch("opencode-zen-free:big-pickle")).toMatchObject({ kind: "provider", providerId: "opencode-zen-free", modelId: "big-pickle", tier: "zen-free" });
   });
 
   it("rejects the legacy prefix when the switch is off", () => {
@@ -53,14 +56,25 @@ describe("opencode namespace in the router", () => {
     router.enableOpenCodeNamespace();
     router.setLegacyOpenCodePrefix(false);
     expect(router.resolveMatch("ocgo:kimi-k2.5")).toMatchObject({ kind: "not-found" });
-    expect(router.resolveMatch("opencode:kimi-k2.5")).toMatchObject({ kind: "opencode" });
+    expect(router.resolveMatch("opencode:kimi-k2.5")).toMatchObject({ kind: "provider", providerId: "opencode-zen", modelId: "kimi-k2.5" });
   });
 
   it("keeps invalid ids on the ocgo path so the handler can reject them", () => {
     const router = makeRouter();
     router.enableOpenCodeNamespace();
-    expect(router.resolveMatch("ocgo:")).toEqual({ kind: "opencode", resolvedModel: "ocgo:" });
-    expect(router.resolveMatch("ocgo:zen/wrong")).toEqual({ kind: "opencode", resolvedModel: "ocgo:zen/wrong" });
+    expect(router.resolveMatch("ocgo:")).toEqual({
+      kind: "provider",
+      providerId: "opencode-zen",
+      descriptor: router.getProvider("opencode-zen"),
+      resolvedModel: "ocgo:",
+    });
+    expect(router.resolveMatch("ocgo:zen/wrong")).toEqual({
+      kind: "provider",
+      providerId: "opencode-zen",
+      descriptor: router.getProvider("opencode-zen"),
+      resolvedModel: "ocgo:zen/wrong",
+    });
+    expect(router.resolveMatch("ocgo:")).not.toHaveProperty("modelId");
   });
 
   it("exposes the codex fallback provider as an explicit route", () => {

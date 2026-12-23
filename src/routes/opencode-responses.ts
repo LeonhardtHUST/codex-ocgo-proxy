@@ -49,10 +49,6 @@ export function opencodeErrorResponse(c: Context, status: ContentfulStatusCode, 
   return c.json({ type: "error", error: { type: status === 429 ? "rate_limit_error" : status >= 500 ? "server_error" : "invalid_request_error", code, message } }, status);
 }
 
-export function unsupportedOpenCodeEndpoint(c: Context): Response {
-  return opencodeErrorResponse(c, 400, "ocgo_unsupported_endpoint", "OpenCode supports the Responses generation endpoint only");
-}
-
 const MAX_RESPONSE_METADATA_ENTRIES = 16;
 const MAX_RESPONSE_METADATA_KEY_LENGTH = 64;
 const MAX_RESPONSE_METADATA_VALUE_LENGTH = 512;

@@ -17,6 +17,24 @@ export type ProviderKind = "codex-oauth" | "opencode" | "apikey";
 /** Wire protocols a provider can speak upstream. */
 export type ProviderWire = "responses" | "chat" | "messages" | "google";
 
+/**
+ * Client-facing surfaces a provider can serve through this router. Kept separate from
+ * `endpoints` (which describes the upstream wire) because a provider may speak a wire
+ * without exposing every inbound endpoint yet.
+ */
+export type ProviderSurface =
+  | "responses"
+  | "responses.review"
+  | "responses.compact"
+  | "responses.alpha_search"
+  | "chat"
+  | "messages"
+  | "messages.count_tokens"
+  | "google"
+  | "images"
+  | "embeddings"
+  | "websocket";
+
 export interface ProviderCapabilities {
   tools: boolean;
   images: boolean;
@@ -24,6 +42,11 @@ export interface ProviderCapabilities {
   streaming: boolean;
   /** Whether the upstream accepts a prompt-cache key / session header. */
   promptCacheKey: boolean;
+  /**
+   * Inbound surfaces implemented for this provider. Omitted on older descriptors;
+   * `providerSupportsSurface` then falls back to the upstream wire map.
+   */
+  surfaces?: readonly ProviderSurface[];
 }
 
 export interface ProviderDescriptor {
@@ -77,6 +100,9 @@ const OPENCODE_CAPABILITIES: ProviderCapabilities = {
   reasoning: true,
   streaming: true,
   promptCacheKey: true,
+  // Responses generation + chat/messages bridges are implemented; review/compact,
+  // auxiliary JSON, images, embeddings, countTokens, Gemini and WebSocket are not.
+  surfaces: ["responses", "chat", "messages"],
 };
 
 const OPENCODE_ENDPOINTS: Partial<Record<ProviderWire, string>> = {
@@ -168,6 +194,69 @@ export class ProviderRegistry {
   byKind(kind: ProviderKind): ProviderDescriptor[] {
     return this.routable().filter((provider) => provider.kind === kind);
   }
+}
+
+/** Provider kind for a built-in provider id, when known. */
+export function providerKindForId(id: string): ProviderKind | undefined {
+  if (id === CODEX_PROVIDER_ID) return "codex-oauth";
+  if (id === CODEX_FALLBACK_PROVIDER_ID) return "apikey";
+  if (id === "opencode-go" || id === "opencode-zen" || id === "opencode-zen-free") return "opencode";
+  return undefined;
+}
+
+/** Whether a provider descriptor belongs to the OpenCode provider family. */
+export function isOpenCodeProviderDescriptor(
+  provider: Pick<ProviderDescriptor, "id" | "kind"> | undefined,
+): boolean {
+  return Boolean(provider && (provider.kind === "opencode" || providerKindForId(provider.id) === "opencode"));
+}
+
+/** Whether a resolved provider route belongs to the OpenCode provider family. */
+export function isOpenCodeProviderRoute(
+  route: { providerId?: string; descriptor?: Pick<ProviderDescriptor, "id" | "kind"> } | undefined,
+): boolean {
+  return Boolean(
+    route &&
+    (isOpenCodeProviderDescriptor(route.descriptor) ||
+      (route.providerId !== undefined && providerKindForId(route.providerId) === "opencode")),
+  );
+}
+
+/** Whether a provider descriptor advertises an inbound surface. */
+export function providerSupportsSurface(provider: ProviderDescriptor | undefined, surface: ProviderSurface): boolean {
+  if (!provider) return false;
+  if (provider.capabilities.surfaces) return provider.capabilities.surfaces.includes(surface);
+  switch (surface) {
+    case "responses":
+    case "responses.review":
+    case "responses.compact":
+    case "responses.alpha_search":
+      return Boolean(provider.endpoints.responses);
+    case "chat":
+      return Boolean(provider.endpoints.chat);
+    case "messages":
+    case "messages.count_tokens":
+      return Boolean(provider.endpoints.messages);
+    case "google":
+      return Boolean(provider.endpoints.google);
+    case "images":
+      return provider.capabilities.images;
+    default:
+      return false;
+  }
+}
+
+/**
+ * True only when a provider explicitly declares its inbound surfaces and omits this one.
+ * Descriptors without a `surfaces` list keep their legacy routes untouched, while an
+ * OpenCode descriptor that lists its implemented surfaces cannot silently fall through
+ * to another provider for anything it did not declare.
+ */
+export function isUnsupportedProviderSurface(
+  provider: ProviderDescriptor | undefined,
+  surface: ProviderSurface,
+): boolean {
+  return Boolean(provider?.capabilities.surfaces && !providerSupportsSurface(provider, surface));
 }
 
 /** Registry preloaded with the five built-in providers. */

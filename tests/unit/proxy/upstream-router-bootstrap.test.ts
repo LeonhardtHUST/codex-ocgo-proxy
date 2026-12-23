@@ -54,12 +54,12 @@ describe("OpenCode namespace preparation", () => {
     const router = makeRuntime(pool);
     const entry = addCustom(pool, "shared-model");
     router.enableOpenCodeNamespace();
-    expect(router.resolveMatch(" ocgo:shared-model ")).toEqual({
-      kind: "opencode", resolvedModel: "ocgo:shared-model", modelId: "shared-model",
+    expect(router.resolveMatch(" ocgo:shared-model ")).toMatchObject({
+      kind: "provider", providerId: "opencode-zen", resolvedModel: "ocgo:shared-model", modelId: "shared-model",
     });
     expect(pool.getEntry(entry.id)?.lastUsedAt).toBeNull();
-    expect(router.resolveMatch("ocgo:")).toEqual({ kind: "opencode", resolvedModel: "ocgo:" });
-    expect(router.resolveMatch("ocgo:zen/wrong")).toEqual({ kind: "opencode", resolvedModel: "ocgo:zen/wrong" });
+    expect(router.resolveMatch("ocgo:")).toMatchObject({ kind: "provider", providerId: "opencode-zen", resolvedModel: "ocgo:" });
+    expect(router.resolveMatch("ocgo:zen/wrong")).toMatchObject({ kind: "provider", providerId: "opencode-zen", resolvedModel: "ocgo:zen/wrong" });
     expect(router.resolveMatch("shared-model").kind).toBe("api-key");
     expect(router.resolveMatch("gpt-5.5").kind).toBe("codex");
     expect(() => addCustom(pool, " ocgo:late-entry ")).toThrow(/prefix is reserved/);

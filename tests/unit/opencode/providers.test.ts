@@ -5,6 +5,10 @@ import {
   ProviderRegistry,
   createDefaultProviderRegistry,
   createOpenCodeProvider,
+  isOpenCodeProviderDescriptor,
+  isOpenCodeProviderRoute,
+  isUnsupportedProviderSurface,
+  providerSupportsSurface,
 } from "@src/opencode/providers.js";
 
 describe("provider descriptors", () => {
@@ -78,5 +82,44 @@ describe("provider descriptors", () => {
     const registry = createDefaultProviderRegistry();
     expect(() => registry.setPriority("nope", 1)).toThrow(/Unknown provider/);
     expect(() => registry.setEnabled("nope", true)).toThrow(/Unknown provider/);
+  });
+});
+
+describe("provider surface capabilities", () => {
+  it("declares the implemented OpenCode inbound surfaces and rejects the rest", () => {
+    const zen = createDefaultProviderRegistry().get("opencode-zen");
+    for (const surface of ["responses", "chat", "messages"] as const) {
+      expect(providerSupportsSurface(zen, surface)).toBe(true);
+      expect(isUnsupportedProviderSurface(zen, surface)).toBe(false);
+    }
+    for (const surface of [
+      "responses.review",
+      "responses.compact",
+      "responses.alpha_search",
+      "messages.count_tokens",
+      "google",
+      "images",
+      "embeddings",
+      "websocket",
+    ] as const) {
+      expect(isUnsupportedProviderSurface(zen, surface)).toBe(true);
+    }
+  });
+
+  it("keeps legacy descriptors without a surface list unaffected", () => {
+    const fallback = createDefaultProviderRegistry().get(CODEX_FALLBACK_PROVIDER_ID);
+    expect(fallback?.capabilities.surfaces).toBeUndefined();
+    expect(isUnsupportedProviderSurface(fallback, "websocket")).toBe(false);
+    expect(isUnsupportedProviderSurface(fallback, "responses.compact")).toBe(false);
+  });
+
+  it("identifies OpenCode provider descriptors and routes by kind or id", () => {
+    const registry = createDefaultProviderRegistry();
+    expect(isOpenCodeProviderDescriptor(registry.get("opencode-go"))).toBe(true);
+    expect(isOpenCodeProviderDescriptor(registry.get("opencode-zen-free"))).toBe(true);
+    expect(isOpenCodeProviderDescriptor(registry.get(CODEX_FALLBACK_PROVIDER_ID))).toBe(false);
+    expect(isOpenCodeProviderRoute({ providerId: "opencode-zen" })).toBe(true);
+    expect(isOpenCodeProviderRoute({ providerId: "codex-fallback" })).toBe(false);
+    expect(isOpenCodeProviderRoute(undefined)).toBe(false);
   });
 });

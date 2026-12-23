@@ -1,6 +1,8 @@
-import { unsupportedOpenCodeEndpoint } from "./opencode-responses.js";
+import { opencodeErrorResponse } from "./opencode-responses.js";
 import { handleOpenCodeDirect, type OpenCodeBridge } from "./opencode-bridge.js";
 import { handleProviderRoute } from "./provider-bridge.js";
+import { providerUnsupportedSurfaceResponse } from "./provider-surface.js";
+import { isOpenCodeProviderRoute, isUnsupportedProviderSurface } from "../opencode/providers.js";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { ChatCompletionRequestSchema } from "../types/openai.js";
@@ -146,16 +148,22 @@ export function createChatRoutes(
       ? { kind: "codex" as const }
       : { kind: "not-found" as const });
 
-    // OpenCode models go through the bridge below once the request is translated;
-    // without a bridge configured they stay unsupported, exactly as before.
-    if (routeMatch.kind === "opencode" && !opencodeBridge) return unsupportedOpenCodeEndpoint(c);
+    if (routeMatch.kind === "provider" && isUnsupportedProviderSurface(routeMatch.descriptor, "chat")) {
+      return providerUnsupportedSurfaceResponse(c, routeMatch.providerId, "chat");
+    }
     if (routeMatch.kind === "not-found") {
       c.status(404);
       return c.json(formatModelNotFound(req.model));
     }
+    const isOpenCodeRoute = routeMatch.kind === "provider" && isOpenCodeProviderRoute(routeMatch);
+    // OpenCode models go through the bridge below once the request is translated;
+    // a missing bridge must fail explicitly instead of falling into Codex/Custom.
+    if (isOpenCodeRoute && !opencodeBridge) {
+      return opencodeErrorResponse(c, 503, "ocgo_unavailable", "OpenCode provider is not configured for chat completions");
+    }
 
     const defaultTools = resolveDefaultTools(c, {
-      allowUnauthenticated: routeMatch.kind === "api-key" || routeMatch.kind === "adapter" || routeMatch.kind === "opencode",
+      allowUnauthenticated: routeMatch.kind === "api-key" || routeMatch.kind === "adapter" || isOpenCodeRoute,
     });
 
     const { codexRequest, tupleSchema } = translateToCodexRequest(req);
@@ -198,7 +206,7 @@ export function createChatRoutes(
       }),
     });
 
-    if (routeMatch.kind === "opencode" && opencodeBridge) {
+    if (isOpenCodeRoute && opencodeBridge) {
       return handleOpenCodeDirect({
         c,
         bridge: opencodeBridge,

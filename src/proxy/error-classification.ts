@@ -219,3 +219,47 @@ export function classifyRawUpstreamError(status: number, body: string): number {
   if (status >= 500 && isDeterministicSchemaOrParamErrorBody(body)) return 400;
   return status;
 }
+
+// ── Provider error classification ─────────────────────────────────────────
+
+/**
+ * OpenCode handler error codes mapped to the fallback graph's failure classes.
+ * Kept here next to the other classification helpers so the fallback dispatcher
+ * and route handlers share one vocabulary instead of carrying their own tables.
+ */
+export const OCGO_CODE_TO_FAILURE_CLASS: Readonly<Record<string, string>> = {
+  ocgo_rate_limited: "rate_limited",
+  ocgo_quota_exhausted: "quota_exhausted",
+  ocgo_model_denied: "model_denied",
+  ocgo_invalid_key: "invalid_key",
+  ocgo_free_limit: "free_limit",
+  ocgo_unreachable: "upstream_unavailable",
+  ocgo_timeout: "timeout",
+  ocgo_policy_rejected: "policy_rejected",
+  ocgo_unsupported_request: "unsupported_capability",
+  ocgo_bad_response: "upstream_unavailable",
+  ocgo_request_failed: "upstream_unavailable",
+};
+
+/** Map a public `ocgo_*` error code to a fallback graph failure class. */
+export function failureClassFromOcgoCode(code: string | undefined): string | undefined {
+  return code ? OCGO_CODE_TO_FAILURE_CLASS[code] : undefined;
+}
+
+/**
+ * Read the fallback-graph failure class out of a provider error response.
+ * Structured `ocgo_*` codes win; otherwise status gives the coarse class.
+ */
+export function classifyProviderErrorResponse(status: number, body: unknown): string | undefined {
+  if (status < 400) return undefined;
+  const root = body && typeof body === "object" ? body as Record<string, unknown> : undefined;
+  const error = root?.error && typeof root.error === "object" ? root.error as Record<string, unknown> : undefined;
+  const code = typeof error?.code === "string" ? error.code : typeof root?.error === "string" ? root.error : undefined;
+  const mapped = failureClassFromOcgoCode(code);
+  if (mapped) return mapped;
+  if (status === 429) return "rate_limited";
+  if (status === 401 || status === 403) return "invalid_key";
+  if (status === 504) return "timeout";
+  if (status >= 500) return "upstream_unavailable";
+  return undefined;
+}

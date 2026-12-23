@@ -353,27 +353,46 @@ describe("OpenCode Responses via the app route and real loopback transport", () 
     expect((await send()).status).toBe(200);
   });
 
-  it.each(["/v1/responses/compact", "/v1/responses/review", "/v1/alpha/search"])("rejects OpenCode on %s without contacting any provider", async (path) => {
+  it.each([
+    ["/v1/responses/compact", "responses.compact"],
+    ["/v1/responses/review", "responses.review"],
+    ["/v1/alpha/search", "responses.alpha_search"],
+  ] as const)("rejects OpenCode on %s without contacting any provider", async (path, surface) => {
     const response = await send({}, master, path);
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: "ocgo_unsupported_endpoint" } });
+    expect(await response.json()).toMatchObject({
+      error: { code: "provider_unsupported_surface", provider: "opencode-zen", surface },
+    });
     expect(store.readCredentials).not.toHaveBeenCalled();
     expect(received).toEqual([]);
   });
 
   it.each([
-    ["/v1/chat/completions", { messages: [{ role: "user", content: "Hello" }] }],
-    ["/v1/messages", { max_tokens: 10, messages: [{ role: "user", content: "Hello" }] }],
-    ["/v1/messages/count_tokens", { messages: [{ role: "user", content: "Hello" }] }],
-    [`/v1beta/models/${model}:generateContent`, {}],
-    [`/v1beta/models/${model}:countTokens`, {}],
-    ["/v1/images/generations", { prompt: "Hello" }],
-    ["/v1/images/edits", {}],
-    ["/v1/embeddings", {}],
-  ] as const)("rejects OpenCode on incompatible endpoint %s", async (path, body) => {
+    ["/v1/messages/count_tokens", { messages: [{ role: "user", content: "Hello" }] }, "messages.count_tokens"],
+    [`/v1beta/models/${model}:generateContent`, {}, "google"],
+    [`/v1beta/models/${model}:countTokens`, {}, "google"],
+    ["/v1/images/generations", { prompt: "Hello" }, "images"],
+    ["/v1/images/edits", {}, "images"],
+    ["/v1/embeddings", {}, "embeddings"],
+  ] as const)("rejects OpenCode on incompatible endpoint %s", async (path, body, surface) => {
     const response = await send(body, master, path);
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: "ocgo_unsupported_endpoint" } });
+    expect(await response.json()).toMatchObject({
+      error: { code: "provider_unsupported_surface", provider: "opencode-zen", surface },
+    });
+    expect(store.readCredentials).not.toHaveBeenCalled();
+    expect(received).toEqual([]);
+    expect(codex).not.toHaveBeenCalled();
+    expect(direct).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/v1/chat/completions", { messages: [{ role: "user", content: "Hello" }] }],
+    ["/v1/messages", { max_tokens: 10, messages: [{ role: "user", content: "Hello" }] }],
+  ] as const)("fails explicitly when the %s bridge is missing instead of falling into Codex/Custom", async (path, body) => {
+    const response = await send(body, master, path);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: "ocgo_unavailable" } });
     expect(store.readCredentials).not.toHaveBeenCalled();
     expect(received).toEqual([]);
     expect(codex).not.toHaveBeenCalled();

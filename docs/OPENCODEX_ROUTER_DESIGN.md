@@ -78,9 +78,10 @@ interface ProviderDescriptor {
 `resolveMatch()` 返回的 kind 收敛为 `provider`（带 descriptor.id）与 `not-found`；
 `api-key` / `adapter` / `ocgo` 三个旧 kind 作为内部实现细节保留一版，迁移完成后删除。
 
-迁移期实现状态（2026-11-21，W2 已落地）：`opencode*:` 前缀当前仍解析为 `kind: "ocgo"`，
-以便复用既有路由分派（`handleOCGoResponses`）而不改动 `src/routes/**`；`codex-fallback:<model>`
-已走 `kind: "provider"`。W8 完成后所有 provider 统一为 `kind: "provider"`，`ocgo` kind 删除。
+W8 已落地：`opencode*:`（含 legacy `ocgo:`）与 `codex-fallback:` 统一解析为 `kind: "provider"`
+（携带 `providerId` / descriptor / `resolvedModel` / `modelId` / 可选 `tier`），旧的 `opencode`/`ocgo`
+kind 已删除；路由层按 `providerId` 分派，未实现的入口由 descriptor 声明的 `capabilities.surfaces`
+显式拒绝（`provider_unsupported_surface`），不再静默落入 Codex/Custom，也不再把 compact 当普通生成。
 
 ### 2.3 codex-fallback 提升（req 9）
 

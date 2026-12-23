@@ -9,6 +9,7 @@ import { UpstreamRouter } from "@src/proxy/upstream-router.js";
 import { createChatRoutes } from "@src/routes/chat.js";
 import { createMessagesRoutes } from "@src/routes/messages.js";
 import type { OpenCodeBridge } from "@src/routes/opencode-bridge.js";
+import { logStore } from "@src/logs/store.js";
 
 vi.mock("@src/config.js", () => ({
   getConfig: () => ({
@@ -128,6 +129,29 @@ describe("OpenCode chat and messages bridge", () => {
     expect(await response.text()).toContain("Hello");
     expect(received).toEqual([`Bearer ${firstKey}`, `Bearer ${secondKey}`]);
     expect(pool.snapshot().credentials[0]).toMatchObject({ deniedModels: ["kimi-k2.5"] });
+  });
+
+  it("logs sanitized ingress and egress records for the OpenCode bridge", async () => {
+    logStore.clear();
+    const response = await request("/v1/chat/completions", {
+      model,
+      stream: true,
+      messages: [{ role: "user", content: "Hello" }],
+    });
+    expect(response.status).toBe(200);
+    await response.text();
+    const records = logStore.list({ limit: 100 }).records;
+    expect(records.find((record) => record.direction === "ingress")).toMatchObject({
+      model,
+      stream: true,
+      status: 200,
+    });
+    expect(records.find((record) => record.direction === "egress")).toMatchObject({
+      provider: "opencode-sidecar",
+      model,
+      status: 200,
+    });
+    expect(JSON.stringify(records)).not.toContain(firstKey);
   });
 
   it("does not switch keys for a content policy rejection", async () => {

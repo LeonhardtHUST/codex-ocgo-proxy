@@ -33,6 +33,9 @@ export function createOpenCodeZenFreeRoutes({ pool, config, getMasterKey }: Open
     if (provided && master && safeEqual(provided, master)) return next();
     const session = parseSessionCookie(c.req.header("cookie"));
     if (!session || !validateSession(session)) return reject(c);
+    if (c.req.method !== "GET" && ![undefined, "same-origin", "none"].includes(c.req.header("Sec-Fetch-Site"))) {
+      return c.json({ error: "Cross-origin OpenCode management is not allowed" }, 403);
+    }
     return next();
   });
 

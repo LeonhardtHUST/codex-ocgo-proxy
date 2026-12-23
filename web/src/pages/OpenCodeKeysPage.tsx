@@ -3,6 +3,7 @@ import type { JSX } from "preact";
 import { useI18n } from "../../../shared/i18n/context";
 
 const path = "/admin/opencode/keys";
+const zenPath = "/admin/opencode/zen-free";
 const button = "rounded-lg border border-gray-200 dark:border-border-dark px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-bg-dark disabled:opacity-50";
 const field = "w-full rounded-lg border border-gray-200 dark:border-border-dark bg-white dark:bg-bg-dark px-3 py-2";
 
@@ -24,6 +25,25 @@ interface Snapshot {
   clientRequests: { started: number; succeeded: number; failed: number; cancelled: number };
   credentials: Credential[];
 }
+interface ZenKey {
+  id: string;
+  score: number;
+  attempts: number;
+  successes: number;
+  inFlight: boolean;
+  cooldownSeconds: number;
+  blockedModels: string[];
+}
+interface ZenSnapshot {
+  poolAllKeys: boolean;
+  channel: { open: boolean; retryAfterSeconds: number; consecutiveHits: number };
+  keys: ZenKey[];
+}
+interface ZenStatus {
+  enabled: boolean;
+  pool_all_keys: boolean;
+  snapshot: ZenSnapshot | null;
+}
 
 export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
   const { lang, t } = useI18n();
@@ -31,18 +51,20 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
   const label = (english: string, chinese: string) => zh ? chinese : english;
   const unknown = label("Unknown", "未知");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [zen, setZen] = useState<ZenStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState("");
+  const [zenError, setZenError] = useState("");
   const [notice, setNotice] = useState("");
   const [editing, setEditing] = useState<Credential | "new" | null>(null);
   const [confirm, setConfirm] = useState<{ action: "verify" | "remove"; entry: Credential } | null>(null);
 
-  const call = useCallback(async (suffix: string, method: string, body?: object, signal?: AbortSignal) => {
+  const request = useCallback(async (url: string, method: string, body?: object, signal?: AbortSignal) => {
     const headers = new Headers();
     if (masterApiKey && !["Loading...", "any-string"].includes(masterApiKey)) headers.set("Authorization", `Bearer ${masterApiKey}`);
     if (body !== undefined) headers.set("Content-Type", "application/json");
-    const res = await fetch(path + suffix, {
+    const res = await fetch(url, {
       method, headers, signal, credentials: "same-origin", redirect: "error", cache: "no-store",
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -50,17 +72,25 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res;
   }, [masterApiKey]);
+  const call = useCallback((suffix: string, method: string, body?: object, signal?: AbortSignal) =>
+    request(path + suffix, method, body, signal), [request]);
   const load = useCallback(async (signal?: AbortSignal) => {
     const data = await (await call("", "GET", undefined, signal)).json() as Snapshot;
     if (!signal?.aborted) setSnapshot(data);
   }, [call]);
+  const loadZen = useCallback(async (signal?: AbortSignal) => {
+    const data = await (await request(zenPath, "GET", undefined, signal)).json() as ZenStatus;
+    if (!signal?.aborted) setZen(data && typeof data === "object" ? data : null);
+  }, [request]);
   useEffect(() => {
     if (masterApiKey === "Loading...") return;
     const controller = new AbortController();
     setError("");
+    setZenError("");
     void load(controller.signal).catch(() => { if (!controller.signal.aborted) setError("load"); });
+    void loadZen(controller.signal).catch(() => { if (!controller.signal.aborted) setZenError("load"); });
     return () => controller.abort();
-  }, [load, masterApiKey]);
+  }, [load, loadZen, masterApiKey]);
 
   async function run(action: () => Promise<unknown>, onDone?: () => void, message?: string) {
     if (pending.current) return;
@@ -72,11 +102,12 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
       await action();
       onDone?.();
       if (message) setNotice(message);
-      await load();
+      await Promise.all([load(), loadZen().catch(() => {})]);
+      setZenError("");
     } catch (e) {
       setError(e instanceof Error && /^HTTP \d{3}$/.test(e.message) ? e.message : "load");
       // A failed verification can still update the credential health counters.
-      await load().catch(() => {});
+      await Promise.all([load().catch(() => {}), loadZen().catch(() => {})]);
     } finally {
       pending.current = false;
       setBusy(false);
@@ -111,7 +142,7 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="text-lg font-semibold">OpenCode</h1>
-        <p class="text-sm text-slate-500 dark:text-text-dim">{label("Manage OpenCode Go credentials for HTTP Responses. Request models as opencode-go:<model> (the legacy ocgo: prefix still works).", "管理 HTTP Responses 使用的 OpenCode Go 凭据。请求模型时使用 opencode-go:<模型>（旧的 ocgo: 前缀仍可用）。")}</p>
+        <p class="text-sm text-slate-500 dark:text-text-dim">{label("Manage OpenCode credentials and route requests as opencode:<model>, opencode-go:<model>, opencode-zen:<model>, or opencode-zen-free:<model> (the legacy ocgo: prefix still works).", "管理 OpenCode 凭据并通过 opencode:<模型>、opencode-go:<模型>、opencode-zen:<模型> 或 opencode-zen-free:<模型> 发起请求（旧的 ocgo: 前缀仍可用）。")}</p>
       </div>
       <div class="flex gap-2">
         <button type="button" class={button} disabled={busy || masterApiKey === "Loading..."} onClick={() => void run(async () => {})}>{label("Refresh", "刷新")}</button>
@@ -123,6 +154,35 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
     {requests && <p class="text-sm text-slate-500 dark:text-text-dim">
       {label("Client requests", "客户端请求")}: {requests.started} · {label("Succeeded", "成功")}: {requests.succeeded} · {label("Failed", "失败")}: {requests.failed} · {label("Cancelled", "取消")}: {requests.cancelled}. {label("Official quota: unknown. Local counters reset on restart.", "官方配额未知。本地计数在重启后清零。")}
     </p>}
+    <section class="space-y-2 rounded-lg border border-gray-200 dark:border-border-dark bg-white dark:bg-card-dark p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="font-medium">{label("Zen free pool", "Zen 免费档聚合池")}</h2>
+          <p class="text-xs text-slate-500 dark:text-text-dim">
+            {label("Free-tier rotation across enabled credentials. The channel breaker is separate from paid key health and can only be cleared explicitly.", "免费模型在已启用凭据间轮换。通道熔断与付费 Key 健康分隔离，只能在此显式清除。")}
+          </p>
+        </div>
+        <span class="text-xs font-medium">{zen?.enabled ? label("Enabled", "已启用") : label("Disabled", "未启用")}</span>
+      </div>
+      {zenError && <p role="alert" class="text-sm text-red-600 dark:text-red-400">{label("Zen-free status could not be loaded.", "无法加载 Zen 免费档状态。")}</p>}
+      {zen?.enabled && !zen.snapshot && <p class="text-sm text-slate-500 dark:text-text-dim">{label("Pool snapshot is unavailable.", "聚合池状态不可用。")}</p>}
+      {zen?.enabled && zen.snapshot && <div class="space-y-2">
+        <p class="text-sm">
+          {label("Pool all keys", "全部 Key 入池")}: {zen.snapshot.poolAllKeys ? label("On", "开启") : label("Off", "关闭")} · {label("Channel breaker", "通道熔断")}: {zen.snapshot.channel.open ? `${label("Open", "开启")} (${zen.snapshot.channel.retryAfterSeconds}s)` : label("Closed", "关闭")} · {label("Consecutive hits", "连续触发")}: {zen.snapshot.channel.consecutiveHits}
+        </p>
+        {zen.snapshot.keys.length === 0 && <p class="text-xs text-slate-500 dark:text-text-dim">{label("No credentials configured.", "尚未添加凭据。")}</p>}
+        {zen.snapshot.keys.map((key) => (
+          <p key={key.id} class="text-xs text-slate-500 dark:text-text-dim break-words">
+            <code>{key.id.slice(0, 8)}</code> · {label("Score", "分值")}: {key.score} · {label("Attempts", "尝试")}: {key.attempts} · {label("Successes", "成功")}: {key.successes} · {label("In flight", "进行中")}: {key.inFlight ? label("Yes", "是") : label("No", "否")} · {label("Cooldown", "冷却")}: {key.cooldownSeconds}s · {label("Blocked models", "禁用模型")}: {key.blockedModels.length > 0 ? key.blockedModels.join(", ") : "-"}
+          </p>
+        ))}
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class={button} disabled={busy} onClick={() => void run(() => request(`${zenPath}/reset`, "POST", { scope: "breaker" }), undefined, label("Zen-free breaker reset.", "已重置 Zen 免费档熔断。"))}>{label("Reset breaker", "重置熔断")}</button>
+          <button type="button" class={button} disabled={busy} onClick={() => void run(() => request(`${zenPath}/reset`, "POST", { scope: "all" }), undefined, label("Zen-free pool reset.", "已重置 Zen 免费档池。"))}>{label("Reset all", "全部重置")}</button>
+        </div>
+      </div>}
+      {!zen?.enabled && <p class="text-xs text-slate-500 dark:text-text-dim">{label("Enable upstreams.zen_free.enabled and pool_all_keys in config to use the aggregated free-tier pool.", "在配置中开启 upstreams.zen_free.enabled 与 pool_all_keys 后启用聚合免费档池。")}</p>}
+    </section>
     {editing && <form key={editing === "new" ? "new" : editing.id} class="space-y-3 rounded-lg border border-gray-200 dark:border-border-dark bg-white dark:bg-card-dark p-4" onSubmit={save}>
       <h2 class="font-medium">{editing === "new" ? label("Add Go Key", "新增 Go Key") : label("Edit Go Key", "编辑 Go Key")}</h2>
       <fieldset disabled={busy} class="grid gap-3 sm:grid-cols-2">

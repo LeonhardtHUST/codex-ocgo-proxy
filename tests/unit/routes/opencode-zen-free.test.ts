@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createSession } from "@src/auth/dashboard-session.js";
 import { OpenCodeConfigSchema } from "@src/opencode/config.js";
 import { ZenFreePool } from "@src/opencode/zen-free-pool.js";
 import { createOpenCodeZenFreeRoutes } from "@src/routes/admin/opencode-zen-free.js";
+
+vi.mock("@src/config.js", () => ({ getConfig: () => ({ session: { ttl_minutes: 5 } }) }));
 
 function config(overrides: Record<string, unknown> = {}) {
   return OpenCodeConfigSchema.parse({
@@ -72,6 +75,24 @@ describe("zen-free admin routes", () => {
     });
     expect(await all.json()).toMatchObject({ ok: true, scope: "all" });
     expect(pool.snapshot().keys[0].cooldownSeconds).toBe(0);
+  });
+
+  it("rejects cross-origin cookie resets but accepts same-origin dashboard requests", async () => {
+    const pool = new ZenFreePool({ readCredentials: () => [] }, { poolAllKeys: true });
+    const instance = app(pool);
+    const cookie = { Cookie: `_codex_session=${createSession().id}` };
+    const crossOrigin = await instance.request("/admin/opencode/zen-free/reset", {
+      method: "POST",
+      headers: { ...cookie, "Sec-Fetch-Site": "cross-site", "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(crossOrigin.status).toBe(403);
+    const sameOrigin = await instance.request("/admin/opencode/zen-free/reset", {
+      method: "POST",
+      headers: { ...cookie, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(sameOrigin.status).toBe(200);
   });
 
   it("rejects an unknown reset scope", async () => {

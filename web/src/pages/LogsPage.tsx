@@ -331,6 +331,10 @@ export function LogsPage({ embedded = false }: { embedded?: boolean }) {
                           <span class="block truncate text-slate-600 dark:text-slate-300" title={row.account}>
                             {row.account}
                           </span>
+                        ) : row.provider ? (
+                          <span class="block truncate text-slate-600 dark:text-slate-300" title={row.provider}>
+                            {row.provider}
+                          </span>
                         ) : (
                           <span class="text-slate-400 dark:text-text-dim">-</span>
                         )}

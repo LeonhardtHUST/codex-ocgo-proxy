@@ -101,3 +101,36 @@ it("ignores a stale enabled:false from the backend", async () => {
   expect(button("Verify")?.disabled).toBe(false);
   expect(button("Edit / replace")?.disabled).toBe(false);
 });
+
+it("shows the zen-free pool state and resets only through the admin endpoint", async () => {
+  let scope: unknown = null;
+  const zen = {
+    enabled: true,
+    pool_all_keys: true,
+    snapshot: {
+      poolAllKeys: true,
+      channel: { open: true, retryAfterSeconds: 3600, consecutiveHits: 2 },
+      keys: [{ id: "fake-id-1", score: 0.5, attempts: 2, successes: 1, inFlight: false, cooldownSeconds: 0, blockedModels: ["big-pickle"] }],
+    },
+  };
+  const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === "/admin/opencode/zen-free/reset") {
+      scope = JSON.parse(String(init.body)).scope;
+      return Response.json({ ok: true, scope });
+    }
+    if (url === "/admin/opencode/zen-free") return Response.json(zen);
+    return Response.json({ enabled: true, credentials: [entry], clientRequests: { started: 0, succeeded: 0, failed: 0, cancelled: 0 } });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  await act(async () => { render(<OpenCodeKeysPage masterApiKey="fake-app-master" />, root); });
+  await waitForText("Zen free pool");
+  await waitForText("Channel breaker: Open");
+  expect(root.textContent).toContain("Pool all keys: On");
+  expect(root.textContent).toContain("big-pickle");
+  await act(async () => { click("Reset breaker"); });
+  expect(scope).toBe("breaker");
+  expect(fetchMock.mock.calls.find(([url]) => url === "/admin/opencode/zen-free/reset")?.[1].body).toBe('{"scope":"breaker"}');
+  await vi.waitFor(() => expect(button("Reset all")?.disabled).toBe(false));
+  await act(async () => { click("Reset all"); });
+  expect(scope).toBe("all");
+});

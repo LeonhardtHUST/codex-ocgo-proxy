@@ -97,6 +97,11 @@ describe("opencode errors", () => {
     expect(classifyOpenCodeFailure(403, {})).toBe("model_denied");
     expect(classifyOpenCodeFailure(503, {})).toBe("upstream_unavailable");
     expect(classifyOpenCodeFailure(400, { error: { message: "Model X is not supported for format openai" } })).toBe("unsupported_protocol");
+    // Canonical codes emitted by the in-repo Rust router / sidecar (generic error.type).
+    expect(classifyOpenCodeFailure(429, { type: "error", error: { type: "upstream_error", code: "opencode_free_limit" } })).toBe("free_limit");
+    expect(classifyOpenCodeFailure(502, { type: "error", error: { type: "upstream_error", code: "opencode_upstream_unavailable" } })).toBe("upstream_unavailable");
+    expect(classifyOpenCodeFailure(504, { type: "error", error: { type: "router_error", code: "ocx_request_timeout" } })).toBe("timeout");
+    expect(classifyOpenCodeFailure(400, { type: "error", error: { type: "upstream_error", code: "opencode_unsupported_capability" } })).toBe("unsupported_capability");
   });
 
   it("clamps Retry-After into a sane window", () => {

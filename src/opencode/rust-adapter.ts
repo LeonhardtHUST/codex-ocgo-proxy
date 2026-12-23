@@ -32,6 +32,8 @@ export interface RustRouterAdapterOptions {
   apiKey?: string;
   /** Stable cache/session identity forwarded as x-opencode-session. */
   sessionId?: string;
+  /** Stable project identity forwarded as x-opencode-project. */
+  projectId?: string;
   timeoutSeconds?: number;
   /** Build the body for non-Responses wires; required when protocol is not responses. */
   transform?: (req: CodexResponsesRequest) => Record<string, unknown>;
@@ -107,6 +109,7 @@ export class RustRouterAdapter implements UpstreamAdapter {
       "x-ocx-model": this.#options.modelId,
     };
     if (this.#options.sessionId) headers["x-ocx-session"] = this.#options.sessionId;
+    if (this.#options.projectId) headers["x-ocx-project"] = this.#options.projectId;
     if (this.#options.apiKey) headers.authorization = `Bearer ${this.#options.apiKey}`;
 
     let response: Awaited<ReturnType<typeof directFetch>>;

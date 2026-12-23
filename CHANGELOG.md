@@ -1,6 +1,23 @@
 ## [Unreleased]
 
-> 暂无已记录的变更。
+- **OpenCode Responses 对齐**：`POST /v1/responses` 现在转发 `max_output_tokens` / `temperature` / `top_p`（含 legacy sidecar 路径），
+  reasoning effort 在 TS 与 Rust 路径统一归一化；响应路径补齐脱敏 ingress/egress 日志、指标与结构化错误分类，
+  chat/messages bridge 与 Responses 共用同一套 `ocgo_*` 兼容错误语义、租约释放与未提交前换 Key 逻辑；
+  admin verify 在存在 `opencode` 配置段时走新直连路径。
+
+- **Provider 路由统一（W8）**：`opencode*:` 与 legacy `ocgo:` 同 `codex-fallback:` 统一解析为 `kind: "provider"`，
+  删除旧 `kind: "opencode"` 分支与 `unsupportedOpenCodeEndpoint` 短路；路由层按 provider descriptor 声明的
+  `capabilities.surfaces` 显式拒绝未实现入口（400 `provider_unsupported_surface`），不静默落入 Codex/Custom，
+  也不把 compact 当普通生成；fallback 图的失败类映射收敛到 `src/proxy/error-classification.ts`。
+
+- **OpenCode Dashboard 与可观测性**：OpenCode 页面展示 zen-free 聚合池的通道熔断、Key 分值/冷却/禁用模型，
+  并提供仅作用于管理端的熔断/全量重置（带同源校验）；日志列表在无账号请求时展示 provider，OpenCode bridge
+  也纳入 ingress/egress 日志回归。
+
+- **Rust 路由合同对齐**：`ocx-router` 的错误分类与 `src/opencode/errors.ts` 对齐（`opencode_free_limit`、
+  `opencode_upstream_unavailable` 等 canonical code 可被正确归一化，`MissingSessionID` 归为
+  `unsupported_capability`），请求统一注入 `x-opencode-client` / `User-Agent` 并支持 `x-ocx-project`；
+  协议契约测试增加两侧归一化失败类一致的断言，并补充真实二进制 5xx→502 合同测试。
 
 ## [v2.1.x](https://github.com/icebear0828/codex-proxy/releases?q=2.1) - 2026-09-01 至今
 
@@ -8,7 +25,7 @@
 
 - **opencode provider 家族**：`opencode-go` / `opencode-zen` / `opencode-zen-free` 三个逻辑上游与 codex 同级，
   模型命名空间 `opencode:`（显式档位前缀 `opencode-go:` / `opencode-zen:` / `opencode-zen-free:`），
-  `ocgo:` 作为兼容别名由 `opencode.legacy_ocgo_prefix` 控制。
+  `ocgo:` 作为兼容别名由 `opencode.legacy_prefix` 控制。
 
 - **仓内 Rust 请求路由** `native/ocx-router`：三个入站协议（responses / chat completions / anthropic messages）
   各独立端点，Node 侧管理生命周期；二进制缺失或健康检查失败时显式降级到 TypeScript adapter，并在
@@ -148,7 +165,7 @@
 - **取消 `opencode.enabled` 开关**：opencode 家族与 `codex-official` 一样始终可用，能否服务只取决于凭据与各上游自身的开关。
   旧配置里的 `opencode.enabled: false` 仍能解析，但会被忽略并打印一次废弃提示；面板上「OCGo 尚未启用」的提示随之移除。
 
-- **内部命名统一**：`ocgo-*` 模块与 `OCGo*` 标识符全部改为 `opencode-*` / `OpenCode*`，包括路由结果标签（`kind: "opencode"`）
+- **内部命名统一**：`ocgo-*` 模块与 `OCGo*` 标识符全部改为 `opencode-*` / `OpenCode*`，包括当时的内部路由结果标签（后续 W8 已统一收敛为 `kind: "provider"`）
   与 sidecar 适配器 tag（`opencode-sidecar`）；凭据文件由 `data/ocgo-keys.json` 改名为 `data/opencode-keys.json`，
   首次构造时自动移动旧文件。仅保留真正的兼容面：`ocgo:` 模型前缀、`ocgo_*` 错误码、旧 `ocgo:` 配置段（迁移入口）。
 

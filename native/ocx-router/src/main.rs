@@ -255,6 +255,7 @@ async fn forward(state: AppState, headers: HeaderMap, body: Bytes, expected: Wir
     let upstream = header_str(&headers, "x-ocx-upstream").unwrap_or("zen").to_string();
     let model = header_str(&headers, "x-ocx-model").map(str::to_string);
     let session = header_str(&headers, "x-ocx-session").map(str::to_string);
+    let project = header_str(&headers, "x-ocx-project").map(str::to_string);
 
     // zen-free shares the zen host; it only differs in which models may be requested.
     let root_key = if upstream == "zen-free" { "zen" } else { upstream.as_str() };
@@ -289,10 +290,15 @@ async fn forward(state: AppState, headers: HeaderMap, body: Bytes, expected: Wir
             request = request.header("authorization", authorization.clone());
         }
         if let Some(session) = session.as_deref() {
-            request = request
-                .header("x-opencode-session", session)
-                .header("x-opencode-client", "cli")
-                .header("user-agent", "opencode/1.0.0");
+            request = request.header("x-opencode-session", session);
+        }
+        // Identity headers are part of the OpenCode upstream contract for every request,
+        // independent of whether a session was supplied.
+        request = request
+            .header("x-opencode-client", "cli")
+            .header("user-agent", "opencode/1.0.0");
+        if let Some(project) = project.as_deref() {
+            request = request.header("x-opencode-project", project);
         }
 
         let response = match tokio::time::timeout(state.timeout, request.send()).await {
@@ -388,26 +394,53 @@ async fn read_error_body(response: reqwest::Response) -> String {
 }
 
 /// Error taxonomy shared with the Node side: `{type:"error",error:{type,code,message}}`.
+/// Classes must match `src/opencode/errors.ts::classifyOpenCodeFailure` so the Node
+/// retry/fallback layer sees the same vocabulary through both adapters.
 fn map_failure(status: u16, body: &str) -> &'static str {
     let lowered = body.to_ascii_lowercase();
-    if lowered.contains("freeusagelimit") || lowered.contains("free usage limit") {
+    if lowered.contains("freeusagelimit")
+        || lowered.contains("free usage limit")
+        || lowered.contains("free_limit")
+    {
         return "free_limit";
     }
-    if lowered.contains("missingsessionid") {
-        return "missing_session";
+    if lowered.contains("missingsessionid") || lowered.contains("missing_session") {
+        return "unsupported_capability";
     }
-    if lowered.contains("autherror") || lowered.contains("missing api key") {
+    if lowered.contains("autherror")
+        || lowered.contains("missing api key")
+        || lowered.contains("authentication")
+        || lowered.contains("invalid_key")
+    {
         return "invalid_key";
     }
+    if lowered.contains("permission") || lowered.contains("forbidden") || lowered.contains("model_denied") {
+        return "model_denied";
+    }
+    if lowered.contains("ratelimit") || lowered.contains("rate_limit") || lowered.contains("rate_limited") {
+        return "rate_limited";
+    }
+    if lowered.contains("policy") || lowered.contains("content_filter") {
+        return "policy_rejected";
+    }
+    if lowered.contains("quota") {
+        return "quota_exhausted";
+    }
+    if lowered.contains("not supported for format")
+        || lowered.contains("unsupported_protocol")
+        || lowered.contains("invalid_protocol")
+    {
+        return "unsupported_protocol";
+    }
     match status {
+        400 => "unsupported_capability",
         401 => "invalid_key",
         402 => "quota_exhausted",
         403 => "model_denied",
-        429 => "rate_limited",
-        404 => "model_not_found",
-        400 => "bad_request",
         408 => "timeout",
-        _ => "upstream_error",
+        429 => "rate_limited",
+        500.. => "upstream_unavailable",
+        _ => "unknown",
     }
 }
 

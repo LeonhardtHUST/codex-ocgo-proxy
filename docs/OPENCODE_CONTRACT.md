@@ -18,7 +18,7 @@ npm run test:contract
 | `responses-stream` | responses | `/openai/v1/responses` | 路径、`model` 直通、事件序列 |
 | `chat-stream` | chat-completions | `/openai/v1/chat/completions` | 同上 |
 | `messages-stream` | messages | `/anthropic/v1/messages` | 同上 |
-| `free-limit-429` | responses | 同上 | 错误状态码一致、错误体保留 `opencode_free_limit` |
+| `free-limit-429` | responses | 同上 | 错误状态码一致、错误体保留 `opencode_free_limit`、归一化失败类一致 |
 | `invalid-key-401` | chat-completions | 同上 | 同上 |
 | `model-denied-403` | messages | 同上 | 同上 |
 
@@ -31,7 +31,9 @@ npm run test:contract
 
 1. **协议决定端点**：协议只能按 `(上游, 模型)` 从目录选，同一模型 id 在不同上游可以是不同协议，因此契约里 `expectedPath` 绑定的是「协议」而不是「模型」。
 2. **模型 id 直通**：两个实现发给上游的 `model` 都必须是裸 id（不带 `opencode:` / `opencode-go:` 前缀）。
-3. **错误口径一致**：直连路径抛 `CodexApiError`（仓库唯一的上游错误类型），状态码与上游一致，错误体原样保留供分类层读取。
+3. **错误口径一致**：直连路径抛 `CodexApiError`（仓库唯一的上游错误类型），状态码与上游一致，错误体原样保留供分类层读取；
+   Rust 路由把 5xx 归一为 502 但使用同一套失败类（`opencode_upstream_unavailable` 等），两侧经
+   `normalizeOpenCodeError` 得到的失败类必须一致。
 
 ## Rust 侧为何也要用 TS 的解析器
 
@@ -50,3 +52,5 @@ npm run test:contract
 - Rust 二进制未构建时，Rust 半套用例**报 skipped**，TypeScript 半套仍然执行——不会伪装成通过。
 - 契约不覆盖：凭据选择、额度组、fallback 图遍历（这些留在 Node 侧，另有单测）；也不覆盖 header 注入的
   主机判定（`applyOpenCodeHeaders` 只对 `opencode.ai` 生效，有独立单测）。
+- `tests/integration/opencode-rust-router.test.ts` 另外锁定真实二进制的回环合同：`x-ocx-*` 控制头、Bearer 转发、
+  `x-opencode-session` / `x-opencode-project` / `x-opencode-client` / `User-Agent` 注入、free-limit 与 5xx 错误映射。

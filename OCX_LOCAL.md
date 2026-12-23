@@ -44,9 +44,9 @@ curl.exe -H "Authorization: Bearer $env:KEY" http://127.0.0.1:8080/admin/opencod
 
 关注三个字段：
 
-- `enabled`：OpenCode 家族是否启用；
-- `rust_routing.router.state`：`running` / `degraded` / `stopped`，`degraded` 一定带 `lastError`；
-- `providers`：每个 provider 的 `id` / `kind` / `enabled` / `priority`。
+- `enabled`：兼容字段，恒为 `true`；OpenCode 家族与 `codex-official` 一样始终登记，没有全局启用开关；
+- `rust_routing.router.state`：`disabled` / `starting` / `ready` / `degraded`，`degraded` 一定带 `lastError`；
+- `providers`：每个 provider 的 `id` / `kind` / `enabled` / `priority`（`opencode-go` / `opencode-zen` / `opencode-zen-free` / `codex-official` / `codex-fallback`）。
 
 ### Rust 路由配置
 
@@ -94,9 +94,13 @@ messages），协议缓存按（上游, 模型）二元组建立，不按模型 
 
 已打通三类入站：`POST /v1/responses`、`POST /v1/chat/completions`、`POST /v1/messages`。
 `/v1/models` 与 `GET /v1/opencode/catalog` 提供上下文长度、输出上限、模态、能力、思考档位与定价。
+`/v1/responses` 支持流式/非流式、文本与函数工具、`max_output_tokens` / `temperature` / `top_p` 等通用字段转发；
+`chat` / `messages` 经 OpenCode bridge 复用同一套凭据池、换 Key 与错误归一化语义。
 
-以下入站对 OpenCode 模型仍**明确拒绝**（返回 `unsupported_endpoint`，不静默降级）：
-Images、Embeddings、Gemini GenerateContent、Responses WebSocket、`/responses/compact`、`/responses/review`。
+OpenCode provider descriptor 显式声明已实现的入站 surface（`responses` / `chat` / `messages`）。以下入口对 OpenCode 模型
+**明确拒绝**（返回 400 `provider_unsupported_surface`，不静默落入 Codex/Custom，也不把 compact 当普通生成）：
+Images、Embeddings、Gemini GenerateContent、Responses WebSocket、`/responses/compact`、`/responses/review`、
+`/alpha/search`、`/v1/messages/count_tokens`。未配置桥接时 `chat` / `messages` 返回 503 `ocgo_unavailable`，不会回退 Codex/Custom。
 
 ## 回退图
 
@@ -123,7 +127,8 @@ npx vitest run tests/unit/opencode tests/unit/routes
 ## 停用或回滚
 
 1. `opencode.rust_routing.enabled` 改回 `false` → 只用 TypeScript adapter，不再 spawn Rust。
-2. `opencode.enabled` 改回 `false` → 取消前缀占用，恢复原有 Codex / Custom 路由规则；凭据不会被删除。
-3. 关闭后不要把 `opencode:` / `ocgo:` 继续发给 App 并假定它仍属于 OpenCode 家族。
+2. `opencode.enabled` 已废弃并被忽略（不存在全局开关）：要停止服务 OpenCode 请求，请在 Dashboard 禁用/移除 OpenCode 凭据，
+   或不再把 `opencode:` / `ocgo:` 模型发给本 App；不会影响既有 Codex 与 Custom 路由。
+3. `opencode.legacy_prefix: false` 只关闭 `ocgo:` 兼容别名，不影响 `opencode:` 命名空间。
 4. 回退 App 版本时，先停 App，再使用此前保留的构建与配置备份；不要覆盖 Codex / Custom 数据。
-   `data/opencode-keys.json`（旧名 `data/ocgo-keys.json`）单独保存在受限目录，退出功能不必删除它。
+   `data/opencode-keys.json`（旧名 `data/ocgo-keys.json`）单独保存在受限目录，回退时不必删除它。

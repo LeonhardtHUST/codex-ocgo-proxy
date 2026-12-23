@@ -21,6 +21,7 @@ import { ProtocolMatrix } from "@src/opencode/protocol-matrix.js";
 import { RustRouterAdapter } from "@src/opencode/rust-adapter.js";
 import { RustRouterProcess, resolveRustRouterBinary } from "@src/opencode/rust-router.js";
 import { OpenCodeConfigSchema } from "@src/opencode/config.js";
+import { normalizeOpenCodeError } from "@src/opencode/error-normalization.js";
 
 interface Scenario {
   name: string;
@@ -198,10 +199,12 @@ describe.runIf(Boolean(rustBinary))("opencode protocol contract — Rust router 
       const ts = tsAdapter(scenario.protocol);
       let tsEvents: string[] = [];
       let tsStatus: number | undefined;
+      let tsFailure: string | undefined;
       try {
         tsEvents = await runScenario(ts);
       } catch (error) {
         tsStatus = (error as CodexApiError).status;
+        tsFailure = normalizeOpenCodeError(error)?.failure;
       }
       const tsObserved = observed.at(-1);
 
@@ -210,10 +213,12 @@ describe.runIf(Boolean(rustBinary))("opencode protocol contract — Rust router 
       const rust = rustAdapter(scenario.protocol);
       let rustEvents: string[] = [];
       let rustStatus: number | undefined;
+      let rustFailure: string | undefined;
       try {
         rustEvents = await runScenario(rust);
       } catch (error) {
         rustStatus = (error as CodexApiError).status;
+        rustFailure = normalizeOpenCodeError(error)?.failure;
       }
       const rustObserved = observed.at(-1);
 
@@ -221,6 +226,7 @@ describe.runIf(Boolean(rustBinary))("opencode protocol contract — Rust router 
       expect((rustObserved?.body as { model?: string }).model).toBe(MODEL);
       expect(rustStatus).toBe(tsStatus);
       if (!scenario.expectedErrorStatus) expect(rustEvents).toEqual(tsEvents);
+      else expect(rustFailure).toBe(tsFailure);
     });
   }
 });

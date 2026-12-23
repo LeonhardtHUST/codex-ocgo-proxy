@@ -118,6 +118,7 @@ describeIfBinary("ocx-router loopback contract", () => {
       modelId: "glm-5.3",
       apiKey: "fake-key",
       sessionId: "ses_0123456789ababcdefghijklmn",
+      projectId: "project12345678",
     });
     const request = { model: "opencode-go:glm-5.3", input: "hello", stream: true, store: false } as unknown as CodexResponsesRequest;
     const response = await adapter.createResponse(request, new AbortController().signal);
@@ -131,6 +132,9 @@ describeIfBinary("ocx-router loopback contract", () => {
     expect(seen[0].url).toBe("/go/openai/v1/responses");
     expect(seen[0].headers.authorization).toBe("Bearer fake-key");
     expect(seen[0].headers["x-opencode-session"]).toBe("ses_0123456789ababcdefghijklmn");
+    expect(seen[0].headers["x-opencode-project"]).toBe("project12345678");
+    expect(seen[0].headers["x-opencode-client"]).toBe("cli");
+    expect(seen[0].headers["user-agent"]).toBe("opencode/1.0.0");
     expect(JSON.parse(seen[0].body)).toMatchObject({ model: "glm-5.3", stream: true });
   });
 
@@ -155,6 +159,28 @@ describeIfBinary("ocx-router loopback contract", () => {
       // message survives for diagnostics.
       expect((error as CodexApiError).body).toContain("opencode_free_limit");
       expect((error as CodexApiError).body).toContain("limit reached");
+    } finally {
+      nextStatus = 200;
+      nextBody = "";
+    }
+  });
+
+  it("maps upstream 5xx to 502 with the canonical upstream_unavailable class", async () => {
+    seen = [];
+    nextStatus = 503;
+    nextBody = JSON.stringify({ error: { type: "server_error", message: "unavailable" } });
+    const adapter = new RustRouterAdapter({
+      baseUrl: `http://127.0.0.1:${rustPort}/v1`,
+      upstream: "zen",
+      modelId: "glm-5.3",
+    });
+    try {
+      await adapter.createResponse({ model: "opencode:glm-5.3", input: "hi" } as unknown as CodexResponsesRequest, new AbortController().signal);
+      throw new Error("expected the adapter to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(CodexApiError);
+      expect((error as CodexApiError).status).toBe(502);
+      expect((error as CodexApiError).body).toContain("opencode_upstream_unavailable");
     } finally {
       nextStatus = 200;
       nextBody = "";

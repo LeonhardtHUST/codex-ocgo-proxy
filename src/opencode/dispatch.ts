@@ -15,6 +15,7 @@ import { getOpenCodeCatalog, getProtocolMatrix } from "./catalog-runtime.js";
 import type { OpenCodeTier } from "./namespace.js";
 import { OpenCodeAdapter } from "./adapter.js";
 import { RustRouterAdapter } from "./rust-adapter.js";
+import { buildProjectId } from "./cache-identity.js";
 import { getActiveRustRouter } from "./rust-router.js";
 import type { OpenCodeUpstreamId } from "./model.js";
 import { resolveUpstreamRoot } from "./upstreams.js";
@@ -72,6 +73,7 @@ export function createOpenCodeUpstream(options: CreateOpenCodeUpstreamOptions): 
         modelId,
         apiKey,
         ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+        ...(config.project_seed ? { projectId: buildProjectId(config.project_seed) } : {}),
         timeoutSeconds: config.http_timeout_seconds,
       });
     }

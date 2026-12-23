@@ -32,7 +32,7 @@
 |---|---|---|---|
 | 项目名 | Codex Proxy / codex-ocgo-proxy | **OpenCodeX-Router** | README、UI、package.json `name` |
 | npm 包 | `codex-proxy` | `opencodex-router`（未被占用，2026-11-21 校验 404） | `packages/npm`、`packages/electron` |
-| 模型命名空间 | `ocgo:<id>` | `opencode:<id>` | 保留 `ocgo:`→`opencode:` 兼容别名，`opencode.legacy_ocgo_prefix`（默认 `true`）控制 |
+| 模型命名空间 | `ocgo:<id>` | `opencode:<id>` | 保留 `ocgo:`→`opencode:` 兼容别名，`opencode.legacy_prefix`（默认 `true`）控制 |
 | 逻辑上游命名 | 无 | `opencode-go` / `opencode-zen` / `opencode-zen-free` | 目录与 `/models` 的 `owned_by` |
 | 发布 tag | `ocgo-v*` | `ocx-v*` | `.github/workflows/ocgo-release.yml`（改名见 WBS） |
 | 配置段 | `ocgo:` | `opencode:` | 保留 `ocgo:` 段读入并映射，写入只写 `opencode:` |
@@ -300,7 +300,7 @@ sessionHeader = "ses_" + cacheIdentity[0:12](hex) + cacheIdentity[12:26](base32 
 | W5 | zen-free 池 + 通道熔断 | `src/opencode/pool/*` | W3 |
 | W6 | fallback 图（数据模型 + API + 运行时 + 编辑器） | `src/opencode/fallback-graph/*`、`web/src/pages/FallbackGraphPage.tsx` | W3 |
 | W7 | Rust 路由服务 + Node 生命周期 | `native/ocx-router/`、`src/opencode/rust-router.ts` | W3 |
-| W8 | 错误分类合并 + 删除 unsupported 短路 + 回归测试 | `src/routes/chat.ts`、`messages.ts`、`responses.ts`、`src/proxy/error-classification.ts` | W3 |
+| W8 | 错误分类合并 + 删除 unsupported 短路 + 回归测试（已完成） | `src/routes/chat.ts`、`messages.ts`、`responses.ts`、`src/proxy/error-classification.ts` | W3 |
 
 统一验收：`npm run typecheck` 通过；`vitest run tests/unit tests/integration` 全绿；新增能力均有 mock 合同测试；
 文档同步 `README`、`docs/`、`CHANGELOG`。任一任务未过验收不得标记完成。

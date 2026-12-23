@@ -65,21 +65,39 @@ export function extractErrorType(body: unknown): string | undefined {
   return undefined;
 }
 
+/** Pull the gateway's error code string out of either envelope. */
+export function extractErrorCode(body: unknown): string | undefined {
+  const root = asRecord(body);
+  const inner = asRecord(root?.error) ?? asRecord(root);
+  for (const candidate of [inner?.code, root?.code]) {
+    if (typeof candidate === "string" && candidate.length > 0) return candidate;
+  }
+  return undefined;
+}
+
 /** Map HTTP status + envelope to one failure class. */
 export function classifyOpenCodeFailure(status: number, body?: unknown): OpenCodeFailure {
   const type = (extractErrorType(body) ?? "").toLowerCase();
-  if (type.includes("freeusagelimit") || type.includes("free_usage_limit")) return "free_limit";
-  if (type.includes("missingsessionid")) return "unsupported_capability";
-  if (type.includes("autherror") || type.includes("authentication")) return "invalid_key";
-  if (type.includes("permission") || type.includes("forbidden")) return "model_denied";
-  if (type.includes("ratelimit") || type.includes("rate_limit")) return "rate_limited";
-  if (type.includes("policy") || type.includes("content_filter")) return "policy_rejected";
-  if (type.includes("quota")) return "quota_exhausted";
+  const code = (extractErrorCode(body) ?? "").toLowerCase();
+  // The Rust router and the legacy sidecar emit canonical `opencode_*` codes in `error.code`
+  // while `error.type` is generic (`upstream_error`); inspect both fields together.
+  const signal = `${type} ${code}`;
+  if (/freeusagelimit|free_usage_limit|free_limit/.test(signal)) return "free_limit";
+  if (/missingsessionid|missing_session|unsupported_capability/.test(signal)) return "unsupported_capability";
+  if (/autherror|authentication|invalid_key/.test(signal)) return "invalid_key";
+  if (/permission|forbidden|model_denied/.test(signal)) return "model_denied";
+  if (/ratelimit|rate_limit|rate_limited/.test(signal)) return "rate_limited";
+  if (/policy|content_filter/.test(signal)) return "policy_rejected";
+  if (/quota/.test(signal)) return "quota_exhausted";
+  if (/unsupported_protocol|invalid_protocol|not supported for format/.test(signal)) return "unsupported_protocol";
+  if (/request_timeout|timeout/.test(signal)) return "timeout";
+  if (/upstream_unavailable|upstream_unreachable/.test(signal)) return "upstream_unavailable";
 
   if (status === 401) return "invalid_key";
   if (status === 402) return "quota_exhausted";
   if (status === 403) return "model_denied";
   if (status === 429) return "rate_limited";
+  if (status === 408 || status === 504) return "timeout";
   if (status === 400 && /not supported for format|unsupported_protocol|invalid_protocol/i.test(JSON.stringify(body ?? ""))) {
     return "unsupported_protocol";
   }

@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { Button, PageHeader } from "../components/ui";
 
 const ENDPOINT = "/admin/opencode/fallback-graph";
 const CONDITIONS = [
@@ -240,27 +241,25 @@ export function FallbackGraphPage({ masterApiKey }: { masterApiKey?: string }) {
 
   return (
     <div class="flex flex-col gap-4">
-      <div class="flex flex-wrap items-center gap-2">
-        <h1 class="text-lg font-semibold">{label("Model fallback graph", "模型回退图")}</h1>
-        <span class="text-xs text-slate-500 dark:text-text-dim">
-          {label("drag nodes to arrange, connect to add an edge", "拖拽节点排布，连线新增一条边")}
-        </span>
-        <div class="ml-auto flex gap-2">
-          <button class="rounded border px-2 py-1 text-sm" onClick={addNode}>{label("Add node", "新增节点")}</button>
-          <button
-            class={`rounded border px-2 py-1 text-sm ${connecting ? "bg-amber-100 dark:bg-amber-900" : ""}`}
-            onClick={() => { setConnecting((value) => !value); setSelectedNodeId(null); }}
-          >
-            {label("Connect", "连线")}
-          </button>
-          <button class="rounded border px-2 py-1 text-sm" disabled={busy} onClick={() => void load()}>
-            {label("Reload", "重载")}
-          </button>
-          <button class="rounded bg-emerald-600 px-3 py-1 text-sm text-white" disabled={busy} onClick={() => void save()}>
-            {label("Save", "保存")}
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title={label("Model fallback graph", "模型回退图")}
+        description={label("Drag nodes to arrange them, connect two nodes to add an edge, then save the validated graph.", "拖拽节点排布，连接两个节点新增一条边，保存前会校验整个图。")}
+        actions={
+          <>
+            <Button size="sm" onClick={addNode}>{label("Add node", "新增节点")}</Button>
+            <Button
+              size="sm"
+              variant={connecting ? "primary" : "secondary"}
+              aria-pressed={connecting}
+              onClick={() => { setConnecting((value) => !value); setSelectedNodeId(null); }}
+            >
+              {label("Connect", "连线")}
+            </Button>
+            <Button size="sm" disabled={busy} onClick={() => void load()}>{label("Reload", "重载")}</Button>
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void save()}>{label("Save", "保存")}</Button>
+          </>
+        }
+      />
 
       {notice && <p role="status" class="text-sm">{notice}</p>}
       {errors.length > 0 && (

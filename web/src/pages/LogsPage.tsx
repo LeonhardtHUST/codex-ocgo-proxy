@@ -5,6 +5,7 @@ import { useSettings } from "../../../shared/hooks/use-settings";
 import { useGeneralSettings } from "../../../shared/hooks/use-general-settings";
 import { clipboardCopy } from "../../../shared/utils/clipboard";
 import { CopyButton } from "../components/CopyButton";
+import { Button, Card, ConfirmDialog, PageHeader } from "../components/ui";
 
 function formatDuration(ms?: number | null): string {
   if (ms == null) return "-";
@@ -37,6 +38,7 @@ export function LogsPage({ embedded = false }: { embedded?: boolean }) {
   const logsLlmOnly = gs.data?.logs_llm_only ?? true;
   const [detailTab, setDetailTab] = useState<"formatted" | "raw">("formatted");
   const [copied, setCopied] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const copyDetailsJson = useCallback(async () => {
     if (!logs.selected) return;
@@ -139,8 +141,9 @@ export function LogsPage({ embedded = false }: { embedded?: boolean }) {
 
   return (
     <div class={`flex flex-col gap-4 ${embedded ? "" : "p-6"}`}>
+      <PageHeader title={t("logs")} description={t("logsPageDesc")} />
       {/* Top Filter & Control Bar */}
-      <div class="flex items-center gap-3 flex-wrap">
+      <Card class="flex flex-wrap items-center gap-2 p-3">
         <button
           class={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
             logs.state?.enabled
@@ -197,18 +200,19 @@ export function LogsPage({ embedded = false }: { embedded?: boolean }) {
           placeholder={t("logsSearch")}
         />
 
-        <button
-          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200/60 dark:border-rose-800 hover:bg-rose-100 dark:hover:bg-rose-900/60 transition-colors"
-          onClick={() => void logs.clearLogs()}
+        <Button
+          variant="danger"
+          size="sm"
+          onClick={() => setConfirmClear(true)}
           title={t("logsClear")}
         >
           {t("logsClear")}
-        </button>
+        </Button>
 
-        <div class="text-xs text-slate-500 dark:text-text-dim font-medium ml-auto">
+        <div class="text-xs font-medium text-slate-500 dark:text-text-dim ml-auto">
           {t("logsCount", { count: logs.total })}
         </div>
-      </div>
+      </Card>
 
       {/* Observability Metrics Banner */}
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -437,7 +441,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean }) {
                   <button
                     class="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-border-dark transition-colors ml-1"
                     onClick={() => void logs.selectLog(null)}
-                    title="Close"
+                    title={t("close")}
+                    aria-label={t("close")}
                   >
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
@@ -599,6 +604,16 @@ export function LogsPage({ embedded = false }: { embedded?: boolean }) {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmClear}
+        title={t("logsClearConfirm")}
+        description={t("logsClearConfirmDesc")}
+        confirmLabel={t("logsClear")}
+        cancelLabel={t("cancel")}
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={() => { setConfirmClear(false); void logs.clearLogs(); }}
+      />
     </div>
   );
 }

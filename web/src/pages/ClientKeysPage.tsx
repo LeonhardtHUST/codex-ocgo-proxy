@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import type { FunctionalComponent, JSX } from "preact";
 import { useClientKeys } from "../../../shared/hooks/use-client-keys";
+import { Banner, Button, Card, ConfirmDialog, EmptyState, Field, INPUT_CLASS, Modal, PageHeader, Spinner } from "../components/ui";
 import { useT } from "../../../shared/i18n/context";
 import { clipboardCopy } from "../../../shared/utils/clipboard";
 import type {
@@ -34,6 +35,7 @@ export const ClientKeysPage: FunctionalComponent<ClientKeysPageProps> = ({
   const [editingKey, setEditingKey] = useState<ClientKeyPublicSummary | null>(null);
   const [createdSecretKey, setCreatedSecretKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{ kind: "reset" | "delete"; key: ClientKeyPublicSummary } | null>(null);
 
   // Form State
   const [formName, setFormName] = useState("");
@@ -248,532 +250,282 @@ export const ClientKeysPage: FunctionalComponent<ClientKeysPageProps> = ({
     }
   };
 
-  const inputCls =
-    "w-full px-3 py-2 bg-white dark:bg-bg-dark border border-gray-200 dark:border-border-dark rounded-lg text-xs font-mono text-slate-800 dark:text-text-main outline-none focus:ring-1 focus:ring-primary";
+  const formatDate = (value: string | null) => value ? new Date(value).toLocaleString() : "—";
 
   return (
-    <div class="space-y-6">
-      {/* Top Header & Summary Stats */}
-      <div class="bg-white dark:bg-card-dark rounded-xl p-6 shadow-sm border border-gray-200 dark:border-border-dark flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-            🔑 {t("clientKeys")}
-          </h2>
-          <p class="text-xs text-slate-500 dark:text-text-dim mt-1">
-            {t("clientKeysDesc")}
-          </p>
-        </div>
-        <button
-          onClick={handleOpenCreate}
-          class="px-4 py-2 bg-primary-action hover:bg-primary-action-hover text-white rounded-lg transition-colors text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-        >
-          <span>+</span> {t("addClientKey")}
-        </button>
+    <div class="flex flex-col gap-6">
+      <PageHeader
+        title={t("clientKeys")}
+        description={t("clientKeysDesc")}
+        actions={
+          <Button variant="primary" onClick={handleOpenCreate}>
+            <svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+              <path stroke-linecap="round" d="M12 4.5v15m7.5-7.5h-15" />
+            </svg>
+            {t("addClientKey")}
+          </Button>
+        }
+      />
+
+      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Card class="p-4">
+          <div class="text-xs font-medium text-slate-500 dark:text-text-dim">{t("totalAll")}</div>
+          <div class="mt-1 text-2xl font-semibold text-slate-900 dark:text-text-main">{keys.length}</div>
+        </Card>
+        <Card class="p-4">
+          <div class="text-xs font-medium text-slate-500 dark:text-text-dim">{t("active")}</div>
+          <div class="mt-1 text-2xl font-semibold text-emerald-600 dark:text-emerald-400">{keys.filter((k) => k.status === "active").length}</div>
+        </Card>
+        <Card class="p-4">
+          <div class="text-xs font-medium text-slate-500 dark:text-text-dim">{t("clientKeyUsedCost")}</div>
+          <div class="mt-1 text-2xl font-semibold text-amber-600 dark:text-amber-400">${totalCostUsd.toFixed(4)}</div>
+        </Card>
+        <Card class="p-4">
+          <div class="text-xs font-medium text-slate-500 dark:text-text-dim">{t("clientKeyRequests")}</div>
+          <div class="mt-1 text-2xl font-semibold text-sky-600 dark:text-sky-400">{totalRequests.toLocaleString()}</div>
+        </Card>
       </div>
 
-      {/* Global Usage Cards */}
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div class="bg-white dark:bg-card-dark p-4 rounded-xl border border-gray-200 dark:border-border-dark shadow-sm">
-          <div class="text-xs font-semibold text-slate-500 dark:text-text-dim uppercase tracking-wider">{t("totalAll")}</div>
-          <div class="text-2xl font-bold text-slate-800 dark:text-slate-100 mt-1">{keys.length}</div>
-        </div>
-        <div class="bg-white dark:bg-card-dark p-4 rounded-xl border border-gray-200 dark:border-border-dark shadow-sm">
-          <div class="text-xs font-semibold text-slate-500 dark:text-text-dim uppercase tracking-wider">{t("active")}</div>
-          <div class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">
-            {keys.filter((k) => k.status === "active").length}
-          </div>
-        </div>
-        <div class="bg-white dark:bg-card-dark p-4 rounded-xl border border-gray-200 dark:border-border-dark shadow-sm">
-          <div class="text-xs font-semibold text-slate-500 dark:text-text-dim uppercase tracking-wider">{t("clientKeyUsedCost")}</div>
-          <div class="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">
-            ${totalCostUsd.toFixed(4)}
-          </div>
-        </div>
-        <div class="bg-white dark:bg-card-dark p-4 rounded-xl border border-gray-200 dark:border-border-dark shadow-sm">
-          <div class="text-xs font-semibold text-slate-500 dark:text-text-dim uppercase tracking-wider">{t("clientKeyRequests")}</div>
-          <div class="text-2xl font-bold text-blue-600 dark:text-blue-400 mt-1">
-            {totalRequests.toLocaleString()}
-          </div>
-        </div>
-      </div>
+      {error && <Banner tone="danger" role="alert">{error}</Banner>}
 
-      {error && (
-        <div class="p-4 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 rounded-xl border border-red-200 dark:border-red-800 text-sm">
-          {error}
-        </div>
-      )}
-
-      {/* Keys List */}
-      <div class="bg-white dark:bg-card-dark rounded-xl border border-gray-200 dark:border-border-dark overflow-hidden shadow-sm">
+      <section class="flex flex-col gap-3">
         {isLoading && keys.length === 0 ? (
-          <div class="p-8 text-center text-slate-500 dark:text-text-dim text-sm">{t("loading")}</div>
+          <Card class="flex items-center justify-center p-10"><Spinner label={t("loading")} /></Card>
         ) : keys.length === 0 ? (
-          <div class="p-12 text-center text-slate-500 dark:text-text-dim space-y-3">
-            <div class="text-3xl">📭</div>
-            <div class="font-medium text-slate-700 dark:text-slate-300">{t("noClientKeys")}</div>
-          </div>
+          <Card>
+            <EmptyState
+              icon={
+                <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.5 19.5v-1.125a3.375 3.375 0 0 1 3.375-3.375h8.25a3.375 3.375 0 0 1 3.375 3.375V19.5" />
+                </svg>
+              }
+              title={t("noClientKeys")}
+              description={t("clientKeyEmptyDesc")}
+              action={<Button variant="primary" onClick={handleOpenCreate}>{t("addClientKey")}</Button>}
+            />
+          </Card>
         ) : (
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr class="border-b border-gray-200 dark:border-border-dark bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-text-dim">
-                  <th class="py-3 px-4 font-semibold">{t("clientKeyName")}</th>
-                  <th class="py-3 px-4 font-semibold">{t("clientKeySecret")}</th>
-                  <th class="py-3 px-4 font-semibold">{t("clientKeyBudget")}</th>
-                  <th class="py-3 px-4 font-semibold">{t("clientKeyTokens")}</th>
-                  <th class="py-3 px-4 font-semibold">{t("clientKeyConcurrency")}</th>
-                  <th class="py-3 px-4 font-semibold">{t("clientKeyExpiresAt")}</th>
-                  <th class="py-3 px-4 font-semibold">Status</th>
-                  <th class="py-3 px-4 font-semibold text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-100 dark:divide-border-dark/60">
-                {keys.map((k) => {
-                  const isExpired = k.expires_at && new Date(k.expires_at).getTime() < Date.now();
-                  const isBudgetExhausted =
-                    k.max_budget_usd != null && k.used_cost_usd >= k.max_budget_usd;
-                  const isTokensExhausted =
-                    k.max_tokens != null && k.used_tokens >= k.max_tokens;
-
-                  return (
-                    <tr
-                      key={k.id}
-                      class="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition"
-                    >
-                      <td class="py-3.5 px-4">
-                        <div class="font-semibold text-slate-800 dark:text-text-main">
-                          {k.name}
-                        </div>
-                        {k.allowed_models && k.allowed_models.length > 0 && (
-                          <div class="text-[10px] text-slate-500 dark:text-text-dim mt-0.5">
-                            {k.allowed_models.join(", ")}
-                          </div>
-                        )}
-                        {k.default_tools != null && (
-                          <div class="text-[10px] text-slate-500 dark:text-text-dim mt-0.5">
-                            {k.default_tools.length > 0 ? (
-                              <span class="text-primary font-medium">
-                                Tools: {k.default_tools.join(", ")}
-                              </span>
-                            ) : (
-                              <span>Tools: disabled</span>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      <td class="py-3.5 px-4 font-mono text-slate-600 dark:text-text-dim allow-select">
-                        {k.key_masked}
-                      </td>
-                      <td class="py-3.5 px-4">
-                        <div class="text-slate-800 dark:text-text-main font-medium">
-                          ${k.used_cost_usd.toFixed(4)}
-                          <span class="text-slate-500 dark:text-text-dim text-[10px] font-normal">
-                            {" / "}
-                            {k.max_budget_usd != null ? `$${k.max_budget_usd}` : "∞"}
-                          </span>
-                        </div>
-                        {isBudgetExhausted && (
-                          <span class="inline-block px-1.5 py-0.2 bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 rounded text-[9px] font-bold">
-                            {t("quotaExhausted")}
-                          </span>
-                        )}
-                      </td>
-                      <td class="py-3.5 px-4">
-                        <div class="text-slate-800 dark:text-text-main font-medium">
-                          {k.used_tokens.toLocaleString()}
-                          <span class="text-slate-500 dark:text-text-dim text-[10px] font-normal">
-                            {" / "}
-                            {k.max_tokens != null ? k.max_tokens.toLocaleString() : "∞"}
-                          </span>
-                        </div>
-                        {isTokensExhausted && (
-                          <span class="inline-block px-1.5 py-0.2 bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 rounded text-[9px] font-bold">
-                            {t("quotaExhausted")}
-                          </span>
-                        )}
-                      </td>
-                      <td class="py-3.5 px-4 text-slate-700 dark:text-text-main">
-                        {k.max_concurrency != null ? `${k.max_concurrency} max` : "∞"}
-                      </td>
-                      <td class="py-3.5 px-4">
-                        {k.expires_at ? (
-                          <div class={isExpired ? "text-red-600 dark:text-red-400 font-medium" : "text-slate-700 dark:text-text-main"}>
-                            {new Date(k.expires_at).toLocaleString()}
-                            {isExpired && (
-                              <div class="text-[10px] font-bold text-red-600 dark:text-red-400">
-                                {t("expired")}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span class="text-slate-500 dark:text-text-dim">{t("clientKeyNeverExpires")}</span>
-                        )}
-                      </td>
-                      <td class="py-3.5 px-4">
+          keys.map((k) => {
+            const isExpired = Boolean(k.expires_at && new Date(k.expires_at).getTime() < Date.now());
+            const isBudgetExhausted = k.max_budget_usd != null && k.used_cost_usd >= k.max_budget_usd;
+            const isTokensExhausted = k.max_tokens != null && k.used_tokens >= k.max_tokens;
+            const active = k.status === "active";
+            return (
+              <Card key={k.id} as="article" class="p-4">
+                <div class="flex flex-col gap-4">
+                  <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <h2 class="break-all text-sm font-semibold text-slate-900 dark:text-text-main">{k.name}</h2>
                         <button
+                          type="button"
+                          aria-pressed={active}
+                          title={t("clientKeyStatusToggleHint")}
                           onClick={() => toggleStatus(k.id)}
-                          class={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
-                            k.status === "active"
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-950/60"
-                              : "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700"
+                          class={`inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
+                            active
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800/50 dark:bg-emerald-950/30 dark:text-emerald-300"
+                              : "border-gray-200 bg-slate-100 text-slate-600 hover:bg-slate-200 dark:border-border-dark dark:bg-border-dark/50 dark:text-text-dim"
                           }`}
                         >
-                          {k.status === "active" ? t("clientKeyStatusActive") : t("clientKeyStatusDisabled")}
+                          <span class={`size-1.5 rounded-full ${active ? "bg-emerald-500" : "bg-slate-400"}`} aria-hidden="true" />
+                          {active ? t("clientKeyStatusActive") : t("clientKeyStatusDisabled")}
                         </button>
-                      </td>
-                      <td class="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                        <button
-                          onClick={() => handleOpenEdit(k)}
-                          class="px-2.5 py-1 text-slate-600 dark:text-text-main hover:bg-slate-100 dark:hover:bg-card-dark rounded-md font-semibold text-xs transition-colors cursor-pointer"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          onClick={() => {
-                            if (confirm(t("clientKeyResetUsageConfirm"))) {
-                              resetUsage(k.id);
-                            }
-                          }}
-                          class="px-2.5 py-1 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 rounded-md font-semibold text-xs transition-colors cursor-pointer"
-                        >
-                          {t("clientKeyResetUsage")}
-                        </button>
-                        <button
-                          onClick={() => {
-                            if (confirm(t("deleteClientKeyConfirm"))) {
-                              deleteKey(k.id);
-                            }
-                          }}
-                          class="px-2.5 py-1 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-md font-semibold text-xs transition-colors cursor-pointer"
-                        >
-                          Delete
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                      <div class="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-text-dim">
+                        <code class="allow-select rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] dark:bg-border-dark">{k.key_masked}</code>
+                        {k.allowed_models && k.allowed_models.length > 0 && (
+                          <span class="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] dark:bg-border-dark">{k.allowed_models.join(", ")}</span>
+                        )}
+                        {k.default_tools != null && (
+                          <span class="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] dark:bg-border-dark">
+                            {k.default_tools.length > 0 ? t("toolsEnabled").replace("{list}", k.default_tools.join(", ")) : t("toolsDisabled")}
+                          </span>
+                        )}
+                        {isExpired && <span class="font-semibold text-red-600 dark:text-red-400">{t("expired")}</span>}
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap gap-2 sm:justify-end">
+                      <Button size="sm" onClick={() => handleOpenEdit(k)}>{t("editAction")}</Button>
+                      <Button size="sm" onClick={() => setConfirmAction({ kind: "reset", key: k })}>{t("clientKeyResetUsage")}</Button>
+                      <Button variant="danger" size="sm" onClick={() => setConfirmAction({ kind: "delete", key: k })}>{t("deleteAction")}</Button>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                    <div class="rounded-xl bg-slate-50 p-3 dark:bg-bg-dark">
+                      <div class="text-[11px] text-slate-500 dark:text-text-dim">{t("clientKeyBudget")}</div>
+                      <div class="mt-1 font-semibold text-slate-800 dark:text-text-main">
+                        ${k.used_cost_usd.toFixed(4)} <span class="font-normal text-slate-400 dark:text-text-dim">/ {k.max_budget_usd != null ? `$${k.max_budget_usd}` : t("unlimited")}</span>
+                      </div>
+                      {isBudgetExhausted && <div class="mt-1 text-[10px] font-semibold text-red-600 dark:text-red-400">{t("quotaExhausted")}</div>}
+                    </div>
+                    <div class="rounded-xl bg-slate-50 p-3 dark:bg-bg-dark">
+                      <div class="text-[11px] text-slate-500 dark:text-text-dim">{t("clientKeyTokens")}</div>
+                      <div class="mt-1 font-semibold text-slate-800 dark:text-text-main">
+                        {k.used_tokens.toLocaleString()} <span class="font-normal text-slate-400 dark:text-text-dim">/ {k.max_tokens != null ? k.max_tokens.toLocaleString() : t("unlimited")}</span>
+                      </div>
+                      {isTokensExhausted && <div class="mt-1 text-[10px] font-semibold text-red-600 dark:text-red-400">{t("quotaExhausted")}</div>}
+                    </div>
+                    <div class="rounded-xl bg-slate-50 p-3 dark:bg-bg-dark">
+                      <div class="text-[11px] text-slate-500 dark:text-text-dim">{t("clientKeyConcurrency")}</div>
+                      <div class="mt-1 font-semibold text-slate-800 dark:text-text-main">{k.max_concurrency != null ? k.max_concurrency : t("unlimited")}</div>
+                    </div>
+                    <div class="rounded-xl bg-slate-50 p-3 dark:bg-bg-dark">
+                      <div class="text-[11px] text-slate-500 dark:text-text-dim">{t("clientKeyExpiresAt")}</div>
+                      <div class={`mt-1 font-semibold ${isExpired ? "text-red-600 dark:text-red-400" : "text-slate-800 dark:text-text-main"}`}>
+                        {k.expires_at ? formatDate(k.expires_at) : t("clientKeyNeverExpires")}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            );
+          })
         )}
-      </div>
+      </section>
 
-      {/* Create / Secret Key Reveal Modal */}
-      {showCreateModal && (
-        <div class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div class="bg-white dark:bg-card-dark border border-gray-200 dark:border-border-dark rounded-2xl shadow-xl max-w-lg w-full p-6 space-y-4">
-            <h3 class="text-lg font-bold text-slate-800 dark:text-text-main">
-              {createdSecretKey ? t("clientKeySecret") : t("addClientKey")}
-            </h3>
-
-            {createdSecretKey ? (
-              <div class="space-y-4">
-                <p class="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 p-3 rounded-lg border border-amber-200 dark:border-amber-800">
-                  ⚠️ {t("clientKeyCreatedSuccess")}
-                </p>
-                <div>
-                  <label class="block text-xs font-semibold text-slate-500 dark:text-text-dim mb-1">{t("clientKeySecret")}</label>
-                  <div class="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={createdSecretKey}
-                      class="flex-grow px-3 py-2 bg-slate-100 dark:bg-slate-900 border border-gray-200 dark:border-border-dark rounded-lg font-mono text-xs text-slate-800 dark:text-text-main"
-                    />
-                    <button
-                      onClick={handleCopySecret}
-                      class="px-3 py-2 bg-primary-action hover:bg-primary-action-hover text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer shrink-0"
-                    >
-                      {copiedKey ? t("copied") : t("copy")}
-                    </button>
-                  </div>
-                </div>
-                <div class="flex justify-end pt-2">
-                  <button
-                    onClick={() => setShowCreateModal(false)}
-                    class="px-4 py-2 bg-slate-800 hover:bg-slate-700 dark:bg-slate-200 dark:hover:bg-white text-white dark:text-slate-900 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-                  >
-                    {t("close")}
-                  </button>
-                </div>
+      <Modal
+        open={showCreateModal}
+        onClose={() => { if (!isSubmitting) setShowCreateModal(false); }}
+        title={createdSecretKey ? t("clientKeySecret") : t("addClientKey")}
+        description={createdSecretKey ? t("clientKeyCreatedSuccess") : t("clientKeyEmptyDesc")}
+        size="lg"
+      >
+        {createdSecretKey ? (
+          <div class="space-y-4">
+            <Banner tone="warning">{t("clientKeyCreatedSuccess")}</Banner>
+            <Field label={t("clientKeySecret")}>
+              <div class="flex gap-2">
+                <input type="text" readOnly value={createdSecretKey} class={`${INPUT_CLASS} flex-1 font-mono text-xs`} />
+                <Button variant="primary" onClick={handleCopySecret} class="shrink-0">
+                  {copiedKey ? t("copied") : t("copy")}
+                </Button>
               </div>
-            ) : (
-              <form onSubmit={handleCreateSubmit} class="space-y-3">
-                {formError && (
-                  <div class="p-2.5 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 rounded text-xs font-medium">
-                    {formError}
-                  </div>
-                )}
-                <div>
-                  <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                    {t("clientKeyName")} *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Frontend Dev Team / Alice"
-                    value={formName}
-                    onInput={(e) => setFormName((e.currentTarget as HTMLInputElement).value)}
-                    class={inputCls}
-                  />
-                </div>
-
-                <div>
-                  <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                    {t("clientKeySecret")}
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="sk-proxy-custom-secret..."
-                    value={formCustomKey}
-                    onInput={(e) => setFormCustomKey((e.currentTarget as HTMLInputElement).value)}
-                    class={inputCls}
-                  />
-                </div>
-
-                <div class="grid grid-cols-2 gap-3">
-                  <div>
-                    <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                      {t("clientKeyBudget")} ($)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="e.g. 5.00"
-                      value={formMaxBudgetUsd}
-                      onInput={(e) => setFormMaxBudgetUsd((e.currentTarget as HTMLInputElement).value)}
-                      class={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                      {t("clientKeyTokens")}
-                    </label>
-                    <input
-                      type="number"
-                      placeholder="e.g. 100000"
-                      value={formMaxTokens}
-                      onInput={(e) => setFormMaxTokens((e.currentTarget as HTMLInputElement).value)}
-                      class={inputCls}
-                    />
-                  </div>
-                </div>
-
-                <div class="grid grid-cols-2 gap-3">
-                  <div>
-                    <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                      {t("clientKeyConcurrency")}
-                    </label>
-                    <input
-                      type="number"
-                      placeholder="e.g. 2"
-                      value={formMaxConcurrency}
-                      onInput={(e) => setFormMaxConcurrency((e.currentTarget as HTMLInputElement).value)}
-                      class={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                      {t("clientKeyExpiresAt")}
-                    </label>
-                    <input
-                      type="datetime-local"
-                      value={formExpiresAt}
-                      onInput={(e) => setFormExpiresAt((e.currentTarget as HTMLInputElement).value)}
-                      class={inputCls}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                    {t("clientKeyAllowedModels")} ({t("clientKeyAllowedModelsHint")})
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="gpt-5.4, gpt-5.3-codex"
-                    value={formAllowedModels}
-                    onInput={(e) => setFormAllowedModels((e.currentTarget as HTMLInputElement).value)}
-                    class={inputCls}
-                  />
-                </div>
-
-                <div>
-                  <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                    {t("clientKeyDefaultTools")} ({t("clientKeyDefaultToolsHint")})
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="web_search, image_generation"
-                    value={formDefaultTools}
-                    onInput={(e) => setFormDefaultTools((e.currentTarget as HTMLInputElement).value)}
-                    class={inputCls}
-                  />
-                </div>
-
-                <div class="flex justify-end gap-2 pt-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateModal(false)}
-                    class="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-text-dim hover:text-slate-900 dark:hover:text-text-main transition-colors cursor-pointer"
-                  >
-                    {t("cancel")}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    class="px-4 py-1.5 bg-primary-action hover:bg-primary-action-hover text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-40 cursor-pointer shadow-sm"
-                  >
-                    {isSubmitting ? "..." : t("submit")}
-                  </button>
-                </div>
-              </form>
-            )}
+            </Field>
+            <div class="flex justify-end pt-2">
+              <Button variant="primary" onClick={() => setShowCreateModal(false)}>{t("close")}</Button>
+            </div>
           </div>
-        </div>
-      )}
+        ) : (
+          <form onSubmit={handleCreateSubmit} class="space-y-5">
+            {formError && <Banner tone="danger" role="alert">{formError}</Banner>}
+            <div class="space-y-3">
+              <div class="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-text-dim">{t("clientKeyFormBasics")}</div>
+              <Field label={`${t("clientKeyName")} *`}>
+                <input type="text" required placeholder="e.g. Frontend Dev Team / Alice" value={formName} onInput={(e) => setFormName((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} autoFocus />
+              </Field>
+              <Field label={t("clientKeySecret")} hint={t("clientKeyAllowedModelsHint")}>
+                <input type="text" placeholder="sk-proxy-custom-secret..." value={formCustomKey} onInput={(e) => setFormCustomKey((e.currentTarget as HTMLInputElement).value)} class={`${INPUT_CLASS} font-mono text-xs`} />
+              </Field>
+            </div>
 
-      {/* Edit Modal */}
-      {editingKey && (
-        <div class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div class="bg-white dark:bg-card-dark border border-gray-200 dark:border-border-dark rounded-2xl shadow-xl max-w-lg w-full p-6 space-y-4">
-            <h3 class="text-lg font-bold text-slate-800 dark:text-text-main">
-              {t("editClientKey")}
-            </h3>
-
-            <form onSubmit={handleEditSubmit} class="space-y-3">
-              {formError && (
-                <div class="p-2.5 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 rounded text-xs font-medium">
-                  {formError}
-                </div>
-              )}
-              <div>
-                <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                  {t("clientKeyName")} *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formName}
-                  onInput={(e) => setFormName((e.currentTarget as HTMLInputElement).value)}
-                  class={inputCls}
-                />
+            <div class="space-y-3 border-t border-gray-100 pt-4 dark:border-border-dark">
+              <div class="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-text-dim">{t("clientKeyFormLimits")}</div>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <Field label={`${t("clientKeyBudget")} ($)`}>
+                  <input type="number" step="0.01" placeholder="e.g. 5.00" value={formMaxBudgetUsd} onInput={(e) => setFormMaxBudgetUsd((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+                </Field>
+                <Field label={t("clientKeyTokens")}>
+                  <input type="number" placeholder="e.g. 100000" value={formMaxTokens} onInput={(e) => setFormMaxTokens((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+                </Field>
+                <Field label={t("clientKeyConcurrency")}>
+                  <input type="number" placeholder="e.g. 2" value={formMaxConcurrency} onInput={(e) => setFormMaxConcurrency((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+                </Field>
+                <Field label={t("clientKeyExpiresAt")}>
+                  <input type="datetime-local" value={formExpiresAt} onInput={(e) => setFormExpiresAt((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+                </Field>
               </div>
+            </div>
 
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                    {t("clientKeyBudget")} ($)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder="Unlimited"
-                    value={formMaxBudgetUsd}
-                    onInput={(e) => setFormMaxBudgetUsd((e.currentTarget as HTMLInputElement).value)}
-                    class={inputCls}
-                  />
-                </div>
-                <div>
-                  <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                    {t("clientKeyTokens")}
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="Unlimited"
-                    value={formMaxTokens}
-                    onInput={(e) => setFormMaxTokens((e.currentTarget as HTMLInputElement).value)}
-                    class={inputCls}
-                  />
-                </div>
-              </div>
+            <div class="space-y-3 border-t border-gray-100 pt-4 dark:border-border-dark">
+              <div class="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-text-dim">{t("clientKeyFormAccess")}</div>
+              <Field label={t("clientKeyAllowedModels")} hint={t("clientKeyAllowedModelsHint")}>
+                <input type="text" placeholder="gpt-5.4, gpt-5.3-codex" value={formAllowedModels} onInput={(e) => setFormAllowedModels((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+              </Field>
+              <Field label={t("clientKeyDefaultTools")} hint={t("clientKeyDefaultToolsHint")}>
+                <input type="text" placeholder="web_search, image_generation" value={formDefaultTools} onInput={(e) => setFormDefaultTools((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+              </Field>
+            </div>
 
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                    {t("clientKeyConcurrency")}
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="Unlimited"
-                    value={formMaxConcurrency}
-                    onInput={(e) => setFormMaxConcurrency((e.currentTarget as HTMLInputElement).value)}
-                    class={inputCls}
-                  />
-                </div>
-                <div>
-                  <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                    {t("clientKeyExpiresAt")}
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={formExpiresAt}
-                    onInput={(e) => setFormExpiresAt((e.currentTarget as HTMLInputElement).value)}
-                    class={inputCls}
-                  />
-                </div>
-              </div>
+            <div class="flex justify-end gap-2 border-t border-gray-100 pt-4 dark:border-border-dark">
+              <Button onClick={() => setShowCreateModal(false)} disabled={isSubmitting}>{t("cancel")}</Button>
+              <Button type="submit" variant="primary" disabled={isSubmitting}>{isSubmitting ? t("settingSaving") : t("submit")}</Button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
-              <div>
-                <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                  {t("clientKeyAllowedModels")} ({t("clientKeyAllowedModelsHint")})
-                </label>
-                <input
-                  type="text"
-                  placeholder="gpt-5.4, gpt-5.3-codex"
-                  value={formAllowedModels}
-                  onInput={(e) => setFormAllowedModels((e.currentTarget as HTMLInputElement).value)}
-                  class={inputCls}
-                />
-              </div>
-
-              <div>
-                <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                  {t("clientKeyDefaultTools")} ({t("clientKeyDefaultToolsHint")})
-                </label>
-                <input
-                  type="text"
-                  placeholder="web_search, image_generation"
-                  value={formDefaultTools}
-                  onInput={(e) => setFormDefaultTools((e.currentTarget as HTMLInputElement).value)}
-                  class={inputCls}
-                />
-              </div>
-
-              <div>
-                <label class="block text-xs font-semibold text-slate-600 dark:text-text-main mb-1">
-                  Status
-                </label>
-                <select
-                  value={formStatus}
-                  onChange={(e) => setFormStatus((e.currentTarget as HTMLSelectElement).value as "active" | "disabled")}
-                  class={inputCls}
-                >
+      <Modal
+        open={Boolean(editingKey)}
+        onClose={() => { if (!isSubmitting) setEditingKey(null); }}
+        title={t("clientKeyEditTitle")}
+        description={editingKey?.key_masked}
+        size="lg"
+      >
+        {editingKey && (
+          <form onSubmit={handleEditSubmit} class="space-y-5">
+            {formError && <Banner tone="danger" role="alert">{formError}</Banner>}
+            <div class="space-y-3">
+              <div class="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-text-dim">{t("clientKeyFormBasics")}</div>
+              <Field label={`${t("clientKeyName")} *`}>
+                <input type="text" required value={formName} onInput={(e) => setFormName((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} autoFocus />
+              </Field>
+              <Field label={t("statusLabel")}>
+                <select value={formStatus} onChange={(e) => setFormStatus((e.currentTarget as HTMLSelectElement).value as "active" | "disabled")} class={INPUT_CLASS}>
                   <option value="active">{t("clientKeyStatusActive")}</option>
                   <option value="disabled">{t("clientKeyStatusDisabled")}</option>
                 </select>
+              </Field>
+            </div>
+            <div class="space-y-3 border-t border-gray-100 pt-4 dark:border-border-dark">
+              <div class="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-text-dim">{t("clientKeyFormLimits")}</div>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <Field label={`${t("clientKeyBudget")} ($)`}>
+                  <input type="number" step="0.01" placeholder={t("unlimited")} value={formMaxBudgetUsd} onInput={(e) => setFormMaxBudgetUsd((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+                </Field>
+                <Field label={t("clientKeyTokens")}>
+                  <input type="number" placeholder={t("unlimited")} value={formMaxTokens} onInput={(e) => setFormMaxTokens((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+                </Field>
+                <Field label={t("clientKeyConcurrency")}>
+                  <input type="number" placeholder={t("unlimited")} value={formMaxConcurrency} onInput={(e) => setFormMaxConcurrency((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+                </Field>
+                <Field label={t("clientKeyExpiresAt")}>
+                  <input type="datetime-local" value={formExpiresAt} onInput={(e) => setFormExpiresAt((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+                </Field>
               </div>
+            </div>
+            <div class="space-y-3 border-t border-gray-100 pt-4 dark:border-border-dark">
+              <div class="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-text-dim">{t("clientKeyFormAccess")}</div>
+              <Field label={t("clientKeyAllowedModels")} hint={t("clientKeyAllowedModelsHint")}>
+                <input type="text" placeholder="gpt-5.4, gpt-5.3-codex" value={formAllowedModels} onInput={(e) => setFormAllowedModels((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+              </Field>
+              <Field label={t("clientKeyDefaultTools")} hint={t("clientKeyDefaultToolsHint")}>
+                <input type="text" placeholder="web_search, image_generation" value={formDefaultTools} onInput={(e) => setFormDefaultTools((e.currentTarget as HTMLInputElement).value)} class={INPUT_CLASS} />
+              </Field>
+            </div>
+            <div class="flex justify-end gap-2 border-t border-gray-100 pt-4 dark:border-border-dark">
+              <Button onClick={() => setEditingKey(null)} disabled={isSubmitting}>{t("cancel")}</Button>
+              <Button type="submit" variant="primary" disabled={isSubmitting}>{isSubmitting ? t("settingSaving") : t("submit")}</Button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
-              <div class="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setEditingKey(null)}
-                  class="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-text-dim hover:text-slate-900 dark:hover:text-text-main transition-colors cursor-pointer"
-                >
-                  {t("cancel")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  class="px-4 py-1.5 bg-primary-action hover:bg-primary-action-hover text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-40 cursor-pointer shadow-sm"
-                >
-                  {isSubmitting ? "..." : t("submit")}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        title={confirmAction?.kind === "delete" ? t("deleteClientKey") : t("clientKeyResetUsage")}
+        description={confirmAction?.kind === "delete" ? t("deleteClientKeyConfirm") : t("clientKeyResetUsageConfirm")}
+        confirmLabel={confirmAction?.kind === "delete" ? t("deleteAction") : t("clientKeyResetUsage")}
+        cancelLabel={t("cancel")}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (!confirmAction) return;
+          if (confirmAction.kind === "delete") void deleteKey(confirmAction.key.id);
+          else void resetUsage(confirmAction.key.id);
+          setConfirmAction(null);
+        }}
+      />
     </div>
   );
 };

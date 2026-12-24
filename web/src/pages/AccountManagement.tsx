@@ -5,6 +5,7 @@ import { AccountTable } from "../components/AccountTable";
 import { AccountBulkActions } from "../components/AccountBulkActions";
 import { AccountImportExport } from "../components/AccountImportExport";
 import { FallbackUpstreamCard } from "../components/FallbackUpstreamCard";
+import { Banner, Button, PageHeader } from "../components/ui";
 import type { AssignmentAccount } from "../../../shared/hooks/use-proxy-assignments";
 import type { TranslationKey } from "../../../shared/i18n/translations";
 
@@ -122,16 +123,31 @@ export function AccountManagement({ embedded }: { embedded?: boolean } = {}) {
         </div>
       )}
 
-      {/* Import/Export toolbar (always shown) */}
-      <div class="flex items-center gap-1.5 justify-end mb-3">
-        <AccountImportExport
-          onExport={exportAccounts}
-          onImport={importAccounts}
-          selectedIds={selectedIds}
-        />
-      </div>
+      <PageHeader
+        title={t("accountManagement")}
+        description={t("accountManagementDesc")}
+        actions={
+          <AccountImportExport
+            onExport={exportAccounts}
+            onImport={importAccounts}
+            selectedIds={selectedIds}
+          />
+        }
+      />
         {/* Status summary chips */}
-        <div class="flex flex-wrap gap-2 mb-4">
+        <div class="mt-4 mb-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setStatusFilter("all")}
+            aria-pressed={statusFilter === "all"}
+            class={`px-3 py-1 text-xs font-medium rounded-full border transition-colors ${
+              statusFilter === "all"
+                ? "bg-primary-action text-white border-primary-action"
+                : "bg-white dark:bg-card-dark border-gray-200 dark:border-border-dark text-slate-600 dark:text-text-dim hover:border-primary/50"
+            }`}
+          >
+            {t("filterAll")} ({list.length})
+          </button>
           {statusOrder.map(({ key, label }) => {
             const count = statusCounts[key] || 0;
             if (count === 0) return null;
@@ -157,13 +173,9 @@ export function AccountManagement({ embedded }: { embedded?: boolean } = {}) {
 
         {/* Message toast */}
         {message && (
-          <div class={`mb-4 px-4 py-2 rounded-lg text-sm font-medium ${
-            message.error
-              ? "bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400"
-              : "bg-primary-container text-primary"
-          }`}>
+          <Banner tone={message.error ? "danger" : "success"} role={message.error ? "alert" : "status"}>
             {message.text}
-          </div>
+          </Banner>
         )}
 
         {/* Table */}

@@ -1,6 +1,6 @@
 import { useEffect } from "preact/hooks";
 import { useI18n, useT } from "../../../shared/i18n/context";
-import { NAV_ITEMS, type IconName } from "../navigation";
+import { NAV_GROUPS, type IconName } from "../navigation";
 
 const ICONS: Record<IconName, string> = {
   home: "M3 10.5 12 3l9 7.5M5.25 9v10.5h13.5V9M9 19.5v-6h6v6",
@@ -42,26 +42,35 @@ function formatUptime(seconds: number | null): string {
 function NavigationLinks({ activeHash, onNavigate }: { activeHash: string; onNavigate?: () => void }) {
   const t = useT();
   return (
-    <>
-      {NAV_ITEMS.map((item) => {
-        const isActive = activeHash === item.hash;
-        return (
-          <a
-            key={item.hash}
-            href={item.hash || "#/"}
-            onClick={onNavigate}
-            class={`w-full px-4 flex items-center gap-3 rounded-xl py-2.5 text-sm font-medium transition-colors ${
-              isActive
-                ? "bg-primary/15 text-primary shadow-sm"
-                : "text-slate-500 dark:text-text-dim hover:bg-slate-100 dark:hover:bg-border-dark/60 hover:text-slate-800 dark:hover:text-text-main"
-            }`}
-          >
-            <NavIcon name={item.icon} />
-            <span class="truncate">{t(item.label)}</span>
-          </a>
-        );
-      })}
-    </>
+    <div class="space-y-6">
+      {NAV_GROUPS.map((group) => (
+        <div key={group.id} class="space-y-1">
+          <div class="px-3 pb-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-slate-400 dark:text-text-dim">
+            {t(group.label)}
+          </div>
+          {group.items.map((item) => {
+            const isActive = activeHash === item.hash;
+            return (
+              <a
+                key={item.hash}
+                href={item.hash || "#/"}
+                onClick={onNavigate}
+                aria-current={isActive ? "page" : undefined}
+                class={`relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
+                  isActive
+                    ? "bg-primary/12 text-primary shadow-sm dark:bg-primary/15"
+                    : "text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-text-dim dark:hover:bg-border-dark/60 dark:hover:text-text-main"
+                }`}
+              >
+                {isActive && <span class="absolute inset-y-2 left-0 w-0.5 rounded-full bg-primary" aria-hidden="true" />}
+                <NavIcon name={item.icon} />
+                <span class="truncate">{t(item.label)}</span>
+              </a>
+            );
+          })}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -83,7 +92,7 @@ function SidebarPanel({ activeHash, uptimeSeconds, onClose }: { activeHash: stri
           </button>
         )}
       </div>
-      <nav class="flex-1 space-y-1 overflow-y-auto px-4 py-6" aria-label="Primary navigation">
+      <nav class="flex-1 overflow-y-auto px-3 py-5" aria-label="Primary navigation">
         <NavigationLinks activeHash={activeHash} onNavigate={onClose} />
       </nav>
       <div class="m-4 rounded-xl border border-primary/15 bg-primary/5 p-4 dark:bg-primary/10">

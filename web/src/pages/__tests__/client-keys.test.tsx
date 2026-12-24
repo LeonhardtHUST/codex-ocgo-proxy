@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/preact";
+import { render, screen, cleanup, fireEvent, within } from "@testing-library/preact";
 import type { ClientKeyPublicSummary } from "../../../../shared/types";
 import { translations } from "../../../../shared/i18n/translations";
 
@@ -90,6 +90,26 @@ describe("ClientKeysPage Component", () => {
     fireEvent.click(createBtn);
 
     expect(screen.getByPlaceholderText(/Frontend Dev Team/i)).toBeTruthy();
+  });
+
+  it("uses an in-app confirmation dialog for destructive actions instead of window.confirm", () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    render(<ClientKeysPage />);
+
+    fireEvent.click(screen.getAllByText(translations.en.deleteAction)[0]);
+    let dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(translations.en.deleteClientKeyConfirm)).toBeTruthy();
+    expect(mockDeleteKey).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByText(translations.en.cancel));
+    expect(mockDeleteKey).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getAllByText(translations.en.deleteAction)[0]);
+    dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByText(translations.en.deleteAction));
+    expect(mockDeleteKey).toHaveBeenCalledWith(sampleKey.id);
+    expect(confirmSpy).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
   });
 
   it("renders noClientKeys empty state when keys list is empty", () => {

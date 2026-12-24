@@ -3,6 +3,7 @@ import { useT } from "../../../shared/i18n/context";
 import { useUsageSummary, useUsageHistory, type Granularity, type UsageHistoryRange } from "../../../shared/hooks/use-usage-stats";
 import { formatUsd } from "../../../shared/utils/format";
 import { UsageChart, formatNumber, formatHitRate, sumUsageWindow, sumWindow } from "../components/UsageChart";
+import { PageHeader } from "../components/ui";
 import type { TranslationKey } from "../../../shared/i18n/translations";
 
 const granularityOptions: Array<{ value: Granularity; label: TranslationKey }> = [
@@ -241,6 +242,7 @@ export function UsageStats({ embedded }: { embedded?: boolean } = {}) {
   if (embedded) {
     return (
       <div class="flex flex-col gap-4">
+        <PageHeader title={t("usageStats")} description={t("usageStatsDesc")} />
         {providerSwitcher}
         {opencodeUsage}
         {provider === "codex" && <UsageContent {...contentProps} />}

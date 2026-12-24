@@ -174,3 +174,22 @@ it("shows persisted local usage and the capability matrix from admin endpoints",
     expect(root.textContent).toContain("responses.compact: unsupported");
   });
 });
+
+it("asks for confirmation before removing a credential or verifying", async () => {
+  let entries = [entry];
+  const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
+    if (init.method === "DELETE") entries = [];
+    if (init.method === "PATCH") entries = [{ ...entry, enabled: false }];
+    return Response.json({ enabled: true, credentials: entries });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  await act(async () => { render(<OpenCodeKeysPage masterApiKey="fake-app-master" />, root); });
+  await waitForText("Edit / replace");
+
+  await act(async () => { click("Remove"); });
+  expect(fetchMock.mock.calls.some(([, init]) => init.method === "DELETE")).toBe(false);
+  expect(root.textContent).toContain("This removes the key locally");
+  await act(async () => { click("Confirm"); });
+  await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init.method === "DELETE")).toBe(true));
+  await waitForText("Key removed locally.");
+});

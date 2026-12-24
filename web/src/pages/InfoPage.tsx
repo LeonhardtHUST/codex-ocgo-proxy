@@ -2,6 +2,8 @@ import { ApiConfig } from "../components/ApiConfig";
 import { AnthropicSetup } from "../components/AnthropicSetup";
 import { CodeExamples } from "../components/CodeExamples";
 import { TestConnection } from "../components/TestConnection";
+import { PageHeader } from "../components/ui";
+import { useT } from "../../../shared/i18n/context";
 import type { ModelFamily } from "../../../shared/hooks/use-status";
 
 interface InfoPageProps {
@@ -18,8 +20,10 @@ interface InfoPageProps {
 }
 
 export function InfoPage(props: InfoPageProps) {
+  const t = useT();
   return (
     <div class="flex flex-col gap-6">
+      <PageHeader title={t("infoTab")} description={t("infoDesc")} />
       <ApiConfig
         baseUrl={props.baseUrl}
         apiKey={props.apiKey}

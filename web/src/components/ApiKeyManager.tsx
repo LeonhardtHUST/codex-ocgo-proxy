@@ -5,6 +5,7 @@ import type { ProxyEntry } from "../../../shared/types";
 import { useT } from "../../../shared/i18n/context";
 import type { ApiKeyCapability, ApiKeyProvider, ApiKeyMemoProvider, ApiKeyWire, ApiKeyEntry, ApiKeyMemo, CatalogModel } from "../../../shared/hooks/use-api-keys";
 import { accountToolbarIconClass } from "../lib/account-toolbar";
+import { Banner, Button, EmptyState, PageHeader } from "./ui";
 
 /** Providers whose upstream wire protocol is selectable. */
 const WIRE_SELECTABLE_PROVIDERS: ReadonlySet<ApiKeyProvider> = new Set(["openai", "openrouter", "custom"]);
@@ -827,21 +828,27 @@ function KeyRow({ entry, onDelete, onToggle, proxies, onProxyChange }: {
       </span>
 
       <button
+        type="button"
+        role="switch"
+        aria-checked={isActive}
+        aria-label={isActive ? t("disableApiKey") : t("enableApiKey")}
         onClick={() => onToggle(entry.id, isActive ? "disabled" : "active")}
         title={isActive ? t("disableApiKey") : t("enableApiKey")}
-        class={`relative w-8 h-[18px] rounded-full transition-colors flex-shrink-0 ${
+        class={`relative h-5 w-9 shrink-0 rounded-full p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
           isActive ? "bg-primary" : "bg-slate-300 dark:bg-slate-600"
         }`}
       >
-        <span class={`absolute left-0 top-0.5 w-3.5 h-3.5 rounded-full bg-white shadow transition-transform ${
-          isActive ? "translate-x-[16px]" : "translate-x-0.5"
+        <span class={`absolute left-0.5 top-0.5 size-4 rounded-full bg-white shadow transition-transform ${
+          isActive ? "translate-x-4" : "translate-x-0"
         }`} />
       </button>
 
       <button
+        type="button"
         onClick={() => onDelete(entry.id)}
         title={t("deleteApiKey")}
-        class="p-1 text-slate-400 hover:text-red-500 transition-colors"
+        aria-label={t("deleteApiKey")}
+        class="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 dark:hover:bg-red-950/30"
       >
         <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
           <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
@@ -877,44 +884,26 @@ export function ApiKeyManager() {
   }
 
   return (
-    <div class="flex flex-col gap-3">
-      <div class="flex items-center gap-2">
-        <h2 class="text-sm font-semibold text-slate-700 dark:text-text-main flex items-center gap-2">
-          <svg class="size-4 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 0 1 3 3m3 0a6 6 0 0 1-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1 1 21.75 8.25Z" />
-          </svg>
-          {t("apiKeysTitle")}
-          <span class="text-xs font-normal text-slate-400 dark:text-text-dim">
-            ({keys.length})
-          </span>
-        </h2>
-
-        <div class="ml-auto flex items-center gap-1">
-          {importResult && (
-            <span class="text-xs text-slate-500 dark:text-text-dim mr-2">{importResult}</span>
-          )}
-
-          <input ref={fileRef} type="file" accept=".json" onChange={handleImport} class="hidden" />
-          <button
-            onClick={() => fileRef.current?.click()}
-            title={t("importApiKeys")}
-            class={accountToolbarIconClass}
-          >
-            <svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12M12 16.5V3" />
-            </svg>
-          </button>
-          <button
-            onClick={() => setShowForm(!showForm)}
-            title={t("addApiKey")}
-            class={accountToolbarIconClass}
-          >
-            <svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-            </svg>
-          </button>
-        </div>
-      </div>
+    <div class="flex flex-col gap-5">
+      <PageHeader
+        title={`${t("apiKeysTitle")} (${keys.length})`}
+        description={t("apiKeysDesc")}
+        actions={
+          <>
+            <input ref={fileRef} type="file" accept=".json" onChange={handleImport} class="hidden" />
+            <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()}>
+              {t("importApiKeys")}
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => setShowForm(!showForm)}>
+              <svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                <path stroke-linecap="round" d="M12 4.5v15m7.5-7.5h-15" />
+              </svg>
+              {t("addApiKey")}
+            </Button>
+          </>
+        }
+      />
+      {importResult && <Banner tone="info">{importResult}</Banner>}
 
       {showForm && (
         <AddKeyForm

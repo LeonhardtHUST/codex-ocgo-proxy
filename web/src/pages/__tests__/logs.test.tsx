@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/preact";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/preact";
 import { I18nProvider } from "../../../../shared/i18n/context";
 
 const mockLogs = vi.hoisted(() => ({
@@ -36,6 +36,7 @@ vi.mock("../../../../shared/utils/clipboard", () => ({
 }));
 
 import { LogsPage } from "../LogsPage";
+import { translations } from "../../../../shared/i18n/translations";
 
 function makeGeneralSettings(overrides: Record<string, unknown> = {}) {
   return {
@@ -315,4 +316,22 @@ describe("LogsPage", () => {
     // Tokens should be 1.2k (1000+200), NOT 2.4k
     expect(screen.getByText("1.2k")).toBeTruthy();
   });
+  it("clears logs only after explicit confirmation", () => {
+    const clearLogs = vi.fn();
+    mockLogs.useLogs.mockReturnValue(makeLogsState({ clearLogs }));
+    mockGeneralSettings.useGeneralSettings.mockReturnValue(makeGeneralSettings());
+
+    renderLogsPage();
+    fireEvent.click(screen.getByText(translations.en.logsClear));
+    const dialog = screen.getByRole("dialog");
+    expect(clearLogs).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByText(translations.en.cancel));
+    expect(clearLogs).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText(translations.en.logsClear));
+    fireEvent.click(within(screen.getByRole("dialog")).getByText(translations.en.logsClear));
+    expect(clearLogs).toHaveBeenCalledTimes(1);
+  });
+
+
 });

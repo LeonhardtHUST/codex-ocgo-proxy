@@ -31,7 +31,8 @@ import { useDashboardAuth } from "../../shared/hooks/use-dashboard-auth";
 import { useGeneralSettings } from "../../shared/hooks/use-general-settings";
 import { getShowUpdateDialogPreference, shouldAutoOpenUpdateModal } from "./update-modal-policy";
 import { getLayoutMode, saveLayoutMode, type LayoutMode } from "./lib/layout-preferences";
-import { NAV_ITEMS } from "./navigation";
+import { NAV_GROUPS, NAV_ITEMS } from "./navigation";
+import { Button, Card, PageHeader, SectionHeader } from "./components/ui";
 
 export { shouldAutoOpenUpdateModal };
 
@@ -80,23 +81,31 @@ const TABS = NAV_ITEMS;
 export function TabBar({ activeHash }: { activeHash: string }) {
   const t = useT();
   return (
-    <div class="flex flex-wrap items-center gap-1.5 mb-4 max-w-full">
-      {TABS.map((tab) => {
-        const isActive = activeHash === tab.hash;
-        return (
-          <a
-            key={tab.hash}
-            href={tab.hash || "#/"}
-            class={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-              isActive
-                ? "bg-primary-container text-primary"
-                : "text-slate-500 dark:text-text-dim hover:bg-slate-100 dark:hover:bg-border-dark"
-            }`}
-          >
-            {t(tab.label)}
-          </a>
-        );
-      })}
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mb-4 max-w-full">
+      {NAV_GROUPS.map((group) => (
+        <div key={group.id} class="flex flex-wrap items-center gap-1.5">
+          <span class="px-1 text-[0.65rem] font-semibold uppercase tracking-[0.12em] text-slate-400 dark:text-text-dim">
+            {t(group.label)}
+          </span>
+          {group.items.map((tab) => {
+            const isActive = activeHash === tab.hash;
+            return (
+              <a
+                key={tab.hash}
+                href={tab.hash || "#/"}
+                aria-current={isActive ? "page" : undefined}
+                class={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
+                  isActive
+                    ? "bg-primary-container text-primary"
+                    : "text-slate-500 dark:text-text-dim hover:bg-slate-100 dark:hover:bg-border-dark"
+                }`}
+              >
+                {t(tab.label)}
+              </a>
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 }
@@ -104,6 +113,7 @@ export function TabBar({ activeHash }: { activeHash: string }) {
 // ── Dashboard ───────────────────────────────────────────────────────
 
 function Dashboard() {
+  const { t } = useI18n();
   const accounts = useAccounts();
   const proxies = useProxies();
   const status = useStatus(accounts.list.length);
@@ -214,34 +224,83 @@ function Dashboard() {
 
           {activeTab === "" && (
             <div class="flex flex-col gap-6">
+              <PageHeader
+                eyebrow="OpenCodeX-Router"
+                title={t("overviewTitle")}
+                description={t("overviewDesc")}
+                actions={
+                  <Button variant="secondary" onClick={accounts.refresh} disabled={accounts.refreshing}>
+                    {accounts.refreshing ? `${t("refreshAction")}…` : t("refreshAction")}
+                  </Button>
+                }
+              />
               <PoolOverview
                 accounts={accounts.list}
                 creditsPerUsd={generalSettings.data?.credits_per_usd}
               />
-              <AccountList
-                accounts={accounts.list}
-                antigravityAccounts={accounts.antigravityAccounts}
-                onAddAntigravity={accounts.startAdd}
-                onDeleteAntigravity={accounts.deleteAntigravityAccount}
-                onToggleAntigravityStatus={accounts.toggleAntigravityAccountStatus}
-                loading={accounts.loading}
-                onDelete={accounts.deleteAccount}
-                onRefresh={accounts.refresh}
-                refreshing={accounts.refreshing}
-                lastUpdated={accounts.lastUpdated}
-                proxies={proxies.proxies}
-                onProxyChange={handleProxyChange}
-                onExport={accounts.exportAccounts}
-                onImport={accounts.importAccounts}
-                onToggleStatus={accounts.toggleStatus}
-                onUpdateLabel={accounts.updateLabel}
-                onUpdateCodexFingerprintMode={accounts.updateCodexFingerprintMode}
-                fallbackUpstream={accounts.fallbackUpstream}
-                fallbackActive={accounts.fallbackActive}
-                onUpdateFallbackUpstream={accounts.updateFallbackUpstream}
-                onDeleteFallbackUpstream={accounts.deleteFallbackUpstream}
-              />
-              <ProxyPool proxies={proxies} />
+              <section class="flex flex-col gap-3">
+                <SectionHeader title={t("overviewQuickActions")} />
+                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {[
+                    { href: "#/accounts", title: t("manageAccounts"), desc: t("overviewQuickAccountsDesc") },
+                    { href: "#/client-keys", title: t("clientKeys"), desc: t("overviewQuickClientKeysDesc") },
+                    { href: "#/opencode", title: t("openCodeKeys"), desc: t("overviewQuickOpencodeDesc") },
+                    { href: "#/usage-stats", title: t("usageStats"), desc: t("overviewQuickUsageDesc") },
+                    { href: "#/logs", title: t("logs"), desc: t("overviewQuickLogsDesc") },
+                    { href: "#/proxies", title: t("overviewManageProxies"), desc: t("overviewQuickProxiesDesc") },
+                  ].map((item) => (
+                    <a
+                      key={item.href}
+                      href={item.href}
+                      class="group flex items-start justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 dark:border-border-dark dark:bg-card-dark"
+                    >
+                      <span class="min-w-0">
+                        <span class="block text-sm font-semibold text-slate-800 group-hover:text-primary dark:text-text-main">{item.title}</span>
+                        <span class="mt-1 block text-xs leading-relaxed text-slate-500 dark:text-text-dim">{item.desc}</span>
+                      </span>
+                      <svg class="mt-0.5 size-4 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-primary dark:text-border-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12h15m0 0-5.25-5.25M19.5 12l-5.25 5.25" />
+                      </svg>
+                    </a>
+                  ))}
+                </div>
+              </section>
+              <section class="flex flex-col gap-3">
+                <SectionHeader
+                  title={t("overviewAccountsHeading")}
+                  actions={
+                    <a
+                      href="#/accounts"
+                      class="text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded"
+                    >
+                      {t("manageAccounts")} →
+                    </a>
+                  }
+                />
+                <AccountList
+                  accounts={accounts.list}
+                  antigravityAccounts={accounts.antigravityAccounts}
+                  onAddAntigravity={accounts.startAdd}
+                  onDeleteAntigravity={accounts.deleteAntigravityAccount}
+                  onToggleAntigravityStatus={accounts.toggleAntigravityAccountStatus}
+                  loading={accounts.loading}
+                  onDelete={accounts.deleteAccount}
+                  onRefresh={accounts.refresh}
+                  refreshing={accounts.refreshing}
+                  lastUpdated={accounts.lastUpdated}
+                  proxies={proxies.proxies}
+                  onProxyChange={handleProxyChange}
+                  onExport={accounts.exportAccounts}
+                  onImport={accounts.importAccounts}
+                  onToggleStatus={accounts.toggleStatus}
+                  onUpdateLabel={accounts.updateLabel}
+                  onUpdateCodexFingerprintMode={accounts.updateCodexFingerprintMode}
+                  fallbackUpstream={accounts.fallbackUpstream}
+                  fallbackActive={accounts.fallbackActive}
+                  onUpdateFallbackUpstream={accounts.updateFallbackUpstream}
+                  onDeleteFallbackUpstream={accounts.deleteFallbackUpstream}
+                />
+              </section>
             </div>
           )}
 
@@ -267,6 +326,7 @@ function Dashboard() {
 
           {activeTab === "#/proxies" && (
             <div class="flex flex-col gap-6">
+              <PageHeader title={t("proxySettings")} description={t("proxySettingsDesc")} />
               <ProxyPool proxies={proxies} />
               <ProxySettings embedded />
             </div>

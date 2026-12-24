@@ -138,4 +138,26 @@ describe("key selector", () => {
     selection.lease.release();
     expect(zenFree.snapshot().keys.some((key) => key.blockedModels.includes("*"))).toBe(true);
   });
+  it("resolves a dynamic pool getter so settings changes apply without restarting", () => {
+    const { pool: base } = basePool();
+    let pool: ZenFreePool | null = null;
+    const selector = createKeySelector({
+      pool: base,
+      getZenFree: () => pool,
+      isFreeModel: (id) => id === "big-pickle",
+    });
+    selector.acquire("big-pickle");
+    expect(base.acquire).toHaveBeenCalledTimes(1);
+    pool = new ZenFreePool({
+      readCredentials: () => [{ id: "k1", enabled: true, apiKey: "secret", models: ["big-pickle"], quotaGroup: null }],
+    }, { poolAllKeys: true });
+    const active = selector.acquire("big-pickle");
+    expect(active.kind).toBe("selected");
+    expect(base.acquire).toHaveBeenCalledTimes(1);
+    if (active.kind === "selected") active.lease.release();
+    pool = null;
+    selector.acquire("big-pickle");
+    expect(base.acquire).toHaveBeenCalledTimes(2);
+  });
+
 });

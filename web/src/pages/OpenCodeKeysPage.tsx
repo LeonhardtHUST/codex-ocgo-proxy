@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { useI18n } from "../../../shared/i18n/context";
-import { Banner, Button, Card, ConfirmDialog, EmptyState, Field, INPUT_CLASS, Modal, PageHeader, SectionHeader, Spinner } from "../components/ui";
+import { Banner, Button, Card, ConfirmDialog, EmptyState, Field, INPUT_CLASS, Modal, PageHeader, SectionHeader, Spinner, Switch } from "../components/ui";
 
 const path = "/admin/opencode/keys";
 const zenPath = "/admin/opencode/zen-free";
@@ -70,6 +70,7 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
   const [usage, setUsage] = useState<OpenCodeUsage | null>(null);
   const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [zenSaving, setZenSaving] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState("");
   const [zenError, setZenError] = useState("");
@@ -111,6 +112,32 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
       setProviderStatus(data);
     }
   }, [request]);
+  async function updateZenSettings(patch: { enabled?: boolean; pool_all_keys?: boolean }) {
+    if (zenSaving) return;
+    setZenSaving(true);
+    setError("");
+    setNotice("");
+    setZenError("");
+    try {
+      const res = await request(zenPath, "POST", patch);
+      const data = await res.json() as Partial<ZenStatus> & { ok?: boolean };
+      if (typeof data.enabled === "boolean") {
+        setZen({
+          enabled: data.enabled,
+          pool_all_keys: typeof data.pool_all_keys === "boolean" ? data.pool_all_keys : Boolean(zen?.pool_all_keys),
+          snapshot: data.snapshot ?? null,
+        });
+      } else {
+        await loadZen();
+      }
+      setNotice(label("Zen free settings saved and applied.", "Zen 免费档设置已保存并生效。"));
+    } catch {
+      setZenError(label("Could not save Zen free settings. Try again.", "保存 Zen 免费档设置失败，请重试。"));
+    } finally {
+      setZenSaving(false);
+    }
+  }
+
   useEffect(() => {
     if (masterApiKey === "Loading...") return;
     const controller = new AbortController();
@@ -203,7 +230,7 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
 
       {error && (
         <Banner tone="danger" role="alert">
-          {label("OpenCode operation failed. Check the administrator session and key configuration.", "OpenCode 操作失败，请检查管理员会话和凭据配置。")}
+          {label("OpenCode operation failed. Check the administrator session or try again.", "OpenCode 操作失败，请检查管理员会话或重试。")}
           {error !== "load" && <span class="ml-1 font-mono">{error}</span>}
         </Banner>
       )}
@@ -390,26 +417,86 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
         <SectionHeader
           title={label("Zen free pool", "Zen 免费档聚合池")}
           description={label(
-            "Free-tier rotation across enabled credentials. The channel breaker is separate from paid key health and can only be cleared explicitly.",
-            "免费模型在已启用凭据间轮换。通道熔断与付费 Key 健康分隔离，只能在此显式清除。",
+            "Free-tier models can rotate across enabled OpenCode credentials. Changes save and apply immediately.",
+            "免费档模型可在已启用的 OpenCode 凭据之间轮换。修改会立即保存并生效。",
           )}
           actions={
-            <span class={`rounded-full border px-2.5 py-1 text-xs font-semibold ${zen?.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/50 dark:bg-emerald-950/30 dark:text-emerald-300" : "border-gray-200 bg-slate-50 text-slate-500 dark:border-border-dark dark:bg-bg-dark dark:text-text-dim"}`}>
-              {zen?.enabled ? label("Enabled", "已启用") : label("Disabled", "未启用")}
+            <span class={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
+              zen?.enabled && zen?.pool_all_keys
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/50 dark:bg-emerald-950/30 dark:text-emerald-300"
+                : zen?.enabled
+                  ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-300"
+                  : "border-gray-200 bg-slate-50 text-slate-500 dark:border-border-dark dark:bg-bg-dark dark:text-text-dim"
+            }`}>
+              <span class={`size-1.5 rounded-full ${zen?.enabled && zen?.pool_all_keys ? "bg-emerald-500" : zen?.enabled ? "bg-amber-500" : "bg-slate-400"}`} aria-hidden="true" />
+              {zen?.enabled && zen?.pool_all_keys
+                ? label("Pool active", "聚合池运行中")
+                : zen?.enabled
+                  ? label("Free tier on · pooling off", "免费档已启用 · 未全部入池")
+                  : label("Disabled", "未启用")}
             </span>
           }
         />
-        {zenError && <Banner tone="danger" role="alert">{label("Zen-free status could not be loaded.", "无法加载 Zen 免费档状态。")}</Banner>}
-        {zen?.enabled && !zen.snapshot && <p class="mt-3 text-sm text-slate-500 dark:text-text-dim">{label("Pool snapshot is unavailable.", "聚合池状态不可用。")}</p>}
-        {!zen?.enabled && <p class="mt-3 text-xs text-slate-500 dark:text-text-dim">{label("Enable upstreams.zen_free.enabled and pool_all_keys in config to use the aggregated free-tier pool.", "在配置中开启 upstreams.zen_free.enabled 与 pool_all_keys 后启用聚合免费档池。")}</p>}
+
+        <div class="mt-4 divide-y divide-gray-100 rounded-xl border border-gray-200 dark:divide-border-dark dark:border-border-dark">
+          <div class="flex items-center justify-between gap-4 p-3.5">
+            <div class="min-w-0">
+              <div class="text-sm font-medium text-slate-800 dark:text-text-main">{label("Enable Zen free tier", "启用 Zen 免费档")}</div>
+              <p class="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-text-dim">
+                {label("Route free-tier models through the OpenCode Zen free channel.", "允许免费档模型走 OpenCode Zen 免费通道。")}
+              </p>
+            </div>
+            <Switch
+              checked={Boolean(zen?.enabled)}
+              onChange={(next) => void updateZenSettings({ enabled: next })}
+              disabled={zenSaving || !zen}
+              label={label("Enable Zen free tier", "启用 Zen 免费档")}
+            />
+          </div>
+          <div class="flex items-center justify-between gap-4 p-3.5">
+            <div class="min-w-0">
+              <div class="text-sm font-medium text-slate-800 dark:text-text-main">{label("Pool all keys", "全部 Key 入池")}</div>
+              <p class="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-text-dim">
+                {label(
+                  "Let every enabled OpenCode credential serve free-tier models with shared rotation and channel protection.",
+                  "让所有已启用的 OpenCode 凭据都可服务免费档模型，并共享轮换与通道保护。",
+                )}
+              </p>
+            </div>
+            <Switch
+              checked={Boolean(zen?.pool_all_keys)}
+              onChange={(next) => void updateZenSettings({ pool_all_keys: next })}
+              disabled={zenSaving || !zen}
+              label={label("Pool all keys", "全部 Key 入池")}
+            />
+          </div>
+        </div>
+        {zenSaving && <p class="mt-2 text-xs text-slate-500 dark:text-text-dim">{label("Saving…", "正在保存…")}</p>}
+        {zenError && <div class="mt-3"><Banner tone="danger" role="alert">{zenError}</Banner></div>}
+        {zen?.enabled && !zen?.pool_all_keys && (
+          <p class="mt-3 text-xs leading-relaxed text-slate-500 dark:text-text-dim">
+            {label("Turn on Pool all keys above to start aggregated free-tier rotation.", "开启上方「全部 Key 入池」后即可开始聚合免费档轮换。")}
+          </p>
+        )}
+        {!zen && <p class="mt-3 text-xs text-slate-500 dark:text-text-dim">{label("Loading Zen free settings…", "正在加载 Zen 免费档设置…")}</p>}
+
+        {zen?.enabled && zen?.pool_all_keys && !zen.snapshot && (
+          <p class="mt-3 text-sm text-slate-500 dark:text-text-dim">{label("Pool snapshot is unavailable.", "聚合池状态暂不可用。")}</p>
+        )}
         {zen?.enabled && zen.snapshot && (
           <div class="mt-4 space-y-3">
             <div class="grid gap-2 text-xs text-slate-600 dark:text-text-dim sm:grid-cols-3">
-              <div class="rounded-xl bg-slate-50 p-3 dark:bg-bg-dark">{label("Pool all keys", "全部 Key 入池")}: <span class="font-semibold text-slate-800 dark:text-text-main">{zen.snapshot.poolAllKeys ? label("On", "开启") : label("Off", "关闭")}</span></div>
-              <div class="rounded-xl bg-slate-50 p-3 dark:bg-bg-dark">{label("Channel breaker", "通道熔断")}: <span class="font-semibold text-slate-800 dark:text-text-main">{zen.snapshot.channel.open ? `${label("Open", "开启")} (${zen.snapshot.channel.retryAfterSeconds}s)` : label("Closed", "关闭")}</span></div>
-              <div class="rounded-xl bg-slate-50 p-3 dark:bg-bg-dark">{label("Consecutive hits", "连续触发")}: <span class="font-semibold text-slate-800 dark:text-text-main">{zen.snapshot.channel.consecutiveHits}</span></div>
+              <div class="rounded-xl bg-slate-50 p-3 dark:bg-bg-dark">
+                {label("Pool all keys", "全部 Key 入池")}: <span class="font-semibold text-slate-800 dark:text-text-main">{zen.pool_all_keys ? label("On", "开启") : label("Off", "关闭")}</span>
+              </div>
+              <div class="rounded-xl bg-slate-50 p-3 dark:bg-bg-dark">
+                {label("Channel breaker", "通道熔断")}: <span class="font-semibold text-slate-800 dark:text-text-main">{zen.snapshot.channel.open ? `${label("Open", "开启")} (${zen.snapshot.channel.retryAfterSeconds}s)` : label("Closed", "关闭")}</span>
+              </div>
+              <div class="rounded-xl bg-slate-50 p-3 dark:bg-bg-dark">
+                {label("Consecutive hits", "连续触发")}: <span class="font-semibold text-slate-800 dark:text-text-main">{zen.snapshot.channel.consecutiveHits}</span>
+              </div>
             </div>
-            {zen.snapshot.keys.length === 0 && <p class="text-xs text-slate-500 dark:text-text-dim">{label("No credentials configured.", "尚未添加凭据。")}</p>}
+            {zen.snapshot.keys.length === 0 && <p class="text-xs text-slate-500 dark:text-text-dim">{label("No credentials in the pool yet.", "聚合池中还没有凭据。")}</p>}
             {zen.snapshot.keys.map((key) => (
               <p key={key.id} class="break-words text-xs text-slate-500 dark:text-text-dim">
                 <code class="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-border-dark">{key.id.slice(0, 8)}</code> · {label("Score", "分值")}: {key.score} · {label("Attempts", "尝试")}: {key.attempts} · {label("Successes", "成功")}: {key.successes} · {label("In flight", "进行中")}: {key.inFlight ? label("Yes", "是") : label("No", "否")} · {label("Cooldown", "冷却")}: {key.cooldownSeconds}s · {label("Blocked models", "禁用模型")}: {key.blockedModels.length > 0 ? key.blockedModels.join(", ") : "-"}
@@ -418,7 +505,7 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
             <div class="flex flex-wrap gap-2">
               <Button
                 size="sm"
-                disabled={busy}
+                disabled={busy || zenSaving}
                 onClick={() => void run(() => request(`${zenPath}/reset`, "POST", { scope: "breaker" }), undefined, label("Zen-free breaker reset.", "已重置 Zen 免费档熔断。"))}
               >
                 {label("Reset breaker", "重置熔断")}
@@ -426,7 +513,7 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
               <Button
                 variant="danger"
                 size="sm"
-                disabled={busy}
+                disabled={busy || zenSaving}
                 onClick={() => void run(() => request(`${zenPath}/reset`, "POST", { scope: "all" }), undefined, label("Zen-free pool reset.", "已重置 Zen 免费档池。"))}
               >
                 {label("Reset all", "全部重置")}
@@ -454,7 +541,7 @@ export function OpenCodeKeysPage({ masterApiKey }: { masterApiKey?: string }) {
             </Field>
             <div class="grid gap-4 sm:grid-cols-2">
               <Field
-                label={editing === "new" ? label("Go API Key", "Go API Key") : label("Replacement key (optional)", "新 API Key（可选）")}
+                label={editing === "new" ? label("Go API Key", "API Key") : label("Replacement key (optional)", "新 API Key（可选）")}
                 hint={editing === "new" ? undefined : label("Leave empty to keep the existing key.", "留空表示保留当前 Key。")}
               >
                 <input name="apiKey" type="password" autoComplete="new-password" spellcheck={false} class={INPUT_CLASS} required={editing === "new"} maxLength={4096} />

@@ -193,3 +193,44 @@ it("asks for confirmation before removing a credential or verifying", async () =
   await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init.method === "DELETE")).toBe(true));
   await waitForText("Key removed locally.");
 });
+
+it("saves Zen free pool switches in place and reflects the new state without config-file instructions", async () => {
+  let zenState = { enabled: false, pool_all_keys: false, snapshot: null as null | object };
+  const posted: object[] = [];
+  const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === "/admin/opencode/zen-free" && init.method === "POST") {
+      const patch = JSON.parse(String(init.body)) as { enabled?: boolean; pool_all_keys?: boolean };
+      posted.push(patch);
+      zenState = {
+        ...zenState,
+        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+        ...(patch.pool_all_keys !== undefined ? { pool_all_keys: patch.pool_all_keys } : {}),
+        ...(patch.enabled || patch.pool_all_keys ? { snapshot: null } : {}),
+      };
+      return Response.json({ ok: true, ...zenState });
+    }
+    if (url === "/admin/opencode/zen-free") return Response.json(zenState);
+    if (url === "/admin/opencode/usage") return Response.json({ clientRequests: { total: 0, succeeded: 0, failed: 0, cancelled: 0, successRate: null }, upstreamAttempts: { total: 0, succeeded: 0, failed: 0, cancelled: 0 }, tokens: { inputTokens: { total: null, reported: 0, unknown: 0 }, outputTokens: { total: null, reported: 0, unknown: 0 }, cachedTokens: { total: null, reported: 0, unknown: 0 }, reasoningTokens: { total: null, reported: 0, unknown: 0 } }, officialQuota: null, byProvider: {}, byModel: {}, bySurface: {} });
+    if (url === "/admin/opencode/status") return Response.json({ capability_matrix: [] });
+    return Response.json({ enabled: true, credentials: [], clientRequests: { started: 0, succeeded: 0, failed: 0, cancelled: 0 } });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  await act(async () => { render(<OpenCodeKeysPage masterApiKey="fake-app-master" />, root); });
+  await vi.waitFor(() => {
+    const button = root.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Enable Zen free tier"]');
+    expect(button).toBeTruthy();
+    expect(button?.disabled).toBe(false);
+  });
+  await act(async () => {
+    root.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Enable Zen free tier"]')!.click();
+  });
+  await vi.waitFor(() => expect(posted).toContainEqual({ enabled: true }));
+  await waitForText("Zen free settings saved and applied.");
+  await act(async () => {
+    root.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Pool all keys"]')!.click();
+  });
+  await vi.waitFor(() => expect(posted).toContainEqual({ pool_all_keys: true }));
+  await waitForText("Zen free settings saved and applied.");
+  expect(root.textContent).not.toContain("upstreams.zen_free");
+  expect(root.textContent).not.toContain("in config");
+});

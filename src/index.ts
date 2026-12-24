@@ -61,6 +61,7 @@ import { startOpenCodeCatalogRefresh } from "./opencode/catalog-runtime.js";
 import { getOpenCodeCatalog } from "./opencode/catalog-runtime.js";
 import { RustRouterProcess, setActiveRustRouter } from "./opencode/rust-router.js";
 import { createKeySelector, createZenFreePool, freeModelPredicate } from "./opencode/zen-free-runtime.js";
+import { ZenFreePool } from "./opencode/zen-free-pool.js";
 import { createOpenCodeZenFreeRoutes } from "./routes/admin/opencode-zen-free.js";
 import { createAutostartRoutes } from "./routes/admin/autostart.js";
 import { enableAutostart } from "./autostart/index.js";
@@ -235,10 +236,21 @@ export async function startServer(options?: StartOptions): Promise<ServerHandle>
   const fallbackGraphStore = new FallbackGraphStore();
   const baseOpenCodePool = new OpenCodePool(openCodeStore);
   // zen-free aggregation: free models may rotate over every credential when enabled.
-  const zenFreePool = createZenFreePool({ readCredentials: () => openCodeStore.readCredentials() }, cfg.opencode);
+  // The pool is resolved dynamically so toggling it in the dashboard applies immediately.
+  const zenFreeCredentialSource = { readCredentials: () => openCodeStore.readCredentials() };
+  let zenFreePool = createZenFreePool(zenFreeCredentialSource, cfg.opencode);
+  const getZenFreePool = () => {
+    const current = getConfig().opencode;
+    if (!current.enabled || !current.upstreams.zen_free.enabled || !current.upstreams.zen_free.pool_all_keys) {
+      zenFreePool = null;
+      return null;
+    }
+    if (!zenFreePool) zenFreePool = new ZenFreePool(zenFreeCredentialSource, { poolAllKeys: true });
+    return zenFreePool;
+  };
   const keySelector = createKeySelector({
     pool: baseOpenCodePool,
-    zenFree: zenFreePool,
+    getZenFree: getZenFreePool,
     isFreeModel: freeModelPredicate(getOpenCodeCatalog()),
   });
   const legacyOpenCodeOptions = { config: cfg.ocgo, pool: keySelector, opencode: cfg.opencode, graphStore: fallbackGraphStore };
@@ -338,8 +350,14 @@ export async function startServer(options?: StartOptions): Promise<ServerHandle>
     getMasterKey: () => getConfig().server.proxy_api_key ?? accountPool.getProxyApiKey() ?? null,
   }));
   app.route("/", createOpenCodeZenFreeRoutes({
-    pool: zenFreePool,
-    config: cfg.opencode,
+    resolveState: () => {
+      const opencode = getConfig().opencode;
+      return {
+        enabled: opencode.enabled && opencode.upstreams.zen_free.enabled,
+        pool_all_keys: opencode.upstreams.zen_free.pool_all_keys,
+        pool: getZenFreePool(),
+      };
+    },
     getMasterKey: () => getConfig().server.proxy_api_key ?? accountPool.getProxyApiKey() ?? null,
   }));
   app.route("/", createAutostartRoutes({

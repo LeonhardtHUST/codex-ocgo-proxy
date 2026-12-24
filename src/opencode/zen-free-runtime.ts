@@ -17,7 +17,9 @@ export interface KeySelectorOptions {
   /** Existing per-model credential pool (unchanged behaviour). */
   pool: Pick<OpenCodePool, "acquire" | "beginClientRequest" | "snapshot">;
   /** Free-tier pool; null when the switch is off. */
-  zenFree: ZenFreePool | null;
+  zenFree?: ZenFreePool | null;
+  /** Dynamic lookup so dashboard setting changes apply without a restart. */
+  getZenFree?: () => ZenFreePool | null;
   /** Catalogue lookup used to decide whether a model is free. */
   isFreeModel: (modelId: string) => boolean;
 }
@@ -88,11 +90,13 @@ function mapFailure(kind: string): ZenFreeFailure {
  * `beginClientRequest` always delegates (bookkeeping belongs to the original pool).
  */
 export function createKeySelector(options: KeySelectorOptions): Pick<OpenCodePool, "acquire" | "beginClientRequest" | "snapshot"> {
-  const { pool, zenFree, isFreeModel } = options;
+  const { pool, isFreeModel } = options;
+  const resolveZenFree = () => options.getZenFree ? options.getZenFree() : options.zenFree ?? null;
   return {
     beginClientRequest: () => pool.beginClientRequest(),
     snapshot: () => pool.snapshot(),
     acquire: (modelId: string, session?: OpenCodeSession, opts?): OpenCodeSelection => {
+      const zenFree = resolveZenFree();
       if (!zenFree || !isFreeModel(modelId)) return pool.acquire(modelId, session, opts);
       const result = zenFree.acquire(modelId);
       if (result.kind === "channel_blocked") {

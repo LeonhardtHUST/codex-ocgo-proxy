@@ -105,4 +105,73 @@ describe("zen-free admin routes", () => {
     });
     expect(response.status).toBe(400);
   });
+  it("updates enabled and pool_all_keys in place and returns the new live state", async () => {
+    let state = { enabled: false, pool_all_keys: false, pool: null as ZenFreePool | null };
+    const persist = vi.fn((patch: { enabled?: boolean; pool_all_keys?: boolean }) => {
+      if (patch.enabled !== undefined) state = { ...state, enabled: patch.enabled };
+      if (patch.pool_all_keys !== undefined) state = { ...state, pool_all_keys: patch.pool_all_keys };
+      if (state.enabled && state.pool_all_keys) {
+        state = { ...state, pool: new ZenFreePool({ readCredentials: () => [] }, { poolAllKeys: true }) };
+      }
+    });
+    const instance = createOpenCodeZenFreeRoutes({
+      resolveState: () => state,
+      persist,
+      getMasterKey: () => "master-key",
+    });
+
+    const enabledOnly = await instance.request("/admin/opencode/zen-free", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(enabledOnly.status).toBe(200);
+    expect(await enabledOnly.json()).toMatchObject({ ok: true, enabled: true, pool_all_keys: false, snapshot: null });
+    expect(persist).toHaveBeenLastCalledWith({ enabled: true });
+
+    const both = await instance.request("/admin/opencode/zen-free", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true, pool_all_keys: true }),
+    });
+    expect(both.status).toBe(200);
+    const body = await both.json() as { ok: boolean; enabled: boolean; pool_all_keys: boolean; snapshot: unknown };
+    expect(body).toMatchObject({ ok: true, enabled: true, pool_all_keys: true });
+    expect(body.snapshot).not.toBeNull();
+  });
+
+  it("rejects malformed settings updates without calling persistence", async () => {
+    const persist = vi.fn();
+    const instance = createOpenCodeZenFreeRoutes({
+      resolveState: () => ({ enabled: false, pool_all_keys: false, pool: null }),
+      persist,
+      getMasterKey: () => "master-key",
+    });
+    for (const body of [{}, { enabled: "yes" }, { pool_all_keys: 1 }, { upstreams: {} }, null]) {
+      const response = await instance.request("/admin/opencode/zen-free", {
+        method: "POST",
+        headers: { ...auth, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+    }
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it("refuses unauthenticated settings updates", async () => {
+    const persist = vi.fn();
+    const instance = createOpenCodeZenFreeRoutes({
+      resolveState: () => ({ enabled: false, pool_all_keys: false, pool: null }),
+      persist,
+      getMasterKey: () => "master-key",
+    });
+    const response = await instance.request("/admin/opencode/zen-free", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(response.status).toBe(401);
+    expect(persist).not.toHaveBeenCalled();
+  });
+
 });

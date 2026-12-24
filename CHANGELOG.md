@@ -1,13 +1,13 @@
 ## [Unreleased]
 
+> 暂无已记录的变更。
+
+## [v2.1.x](https://github.com/icebear0828/codex-proxy/releases?q=2.1) - 2026-09-01 至今
+
 - **Dashboard 操作逻辑与交互体验（HIG 对齐）**：导航按任务分组（工作区/上游与路由/观测/系统）并标记 `aria-current`；
   统一页面标题、主次按钮、表单字段、横幅、空状态、模态与危险操作确认；OpenCode 与 Client Keys 改为卡片式列表、
   可访问弹窗与显式确认（移除原生 `window.confirm` 流程）；Settings 拆分为分组标签页；Overview 增加快捷入口；
   Client Keys / OpenCode 危险操作、Logs/Errors 清空均需二次确认；新增 `ui.test.tsx` 锁定模态、确认框与分段控件交互。
-
-> 暂无已记录的变更。
-
-## [v2.1.x](https://github.com/icebear0828/codex-proxy/releases?q=2.1) - 2026-09-01 至今
 
 - **收尾与 CI 加固**：Windows `ci-quality` 增加 `ocx-router.exe` 构建与 `packages/electron/native/ocx-router` 产物校验，
   并在 Windows runner 上运行 Rust 协议/回环合同；`check-promote-ci.sh` 移除对 `jq` 的依赖；修复 Windows 路径工具、

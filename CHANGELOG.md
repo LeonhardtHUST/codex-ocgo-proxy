@@ -1,12 +1,12 @@
 ## [Unreleased]
 
-- **Zen 免费档就地配置与文案校正**：OpenCode 页的 Zen 免费档不再提示用户去改 `upstreams.zen_free.*`，而是直接提供
-  「启用 Zen 免费档」「全部 Key 入池」开关并即时保存到 `local.yaml`、热更新聚合池（无需重启）；清理多处
-  “去首页/改配置/点击 +”等跨页或过时指引，统一中英文术语（主 API 密钥、模型回退图、供应商等）。
-
 > 暂无已记录的变更。
 
 ## [v2.1.x](https://github.com/icebear0828/codex-proxy/releases?q=2.1) - 2026-09-01 至今
+
+- **Zen 免费档就地配置与文案校正**：OpenCode 页的 Zen 免费档不再提示用户去改 `upstreams.zen_free.*`，而是直接提供
+  「启用 Zen 免费档」「全部 Key 入池」开关并即时保存到 `local.yaml`、热更新聚合池（无需重启）；清理多处
+  “去首页/改配置/点击 +”等跨页或过时指引，统一中英文术语（主 API 密钥、模型回退图、供应商等）。
 
 - **Dashboard 操作逻辑与交互体验（HIG 对齐）**：导航按任务分组（工作区/上游与路由/观测/系统）并标记 `aria-current`；
   统一页面标题、主次按钮、表单字段、横幅、空状态、模态与危险操作确认；OpenCode 与 Client Keys 改为卡片式列表、

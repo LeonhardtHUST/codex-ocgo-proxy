@@ -1,6 +1,6 @@
 {
   "name": "opencodex-router",
-  "version": "2.1.26",
+  "version": "2.1.27",
   "description": "OpenCodeX-Router — local router that exposes Codex and OpenCode (go / zen / zen-free) as OpenAI, Anthropic and Gemini compatible endpoints",
   "type": "module",
   "workspaces": [
